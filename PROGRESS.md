@@ -35,20 +35,26 @@ Web (prod build): 200 with per-request CSP nonce, dashboard shows "API degraded"
 worker heartbeat key written with TTL; Redis Lua rate limit gives 200,200,200,429,429 at limit 3 and is shared across API instances;
 dashboard shows "API operational".
 
-### Step 2: tenancy & access
-- [ ] Drizzle schema: tenants, users, memberships, roles, audit_log; Postgres RLS policies
-- [ ] OIDC sign-in with Keycloak (web cookie session, API JWT validation)
-- [ ] RBAC guard (deny by default), roles Owner / Admin / FinOps Analyst / Engineer / Viewer
-- [ ] Tenant switcher in the web app
-- [ ] Audit log for writes
-- [ ] Tenant-isolation integration tests (Postgres, ClickHouse, Redis) with Testcontainers
+### Step 2: tenancy & access (done and verified locally 2026-12-14; GitHub CI pending push)
+- [x] Drizzle schema: tenants, users, memberships (role enum), audit_log; Postgres RLS policies (ADR-012)
+- [x] OIDC sign-in with Keycloak: web BFF with sealed Redis sessions; API JWT validation with jose (ADR-013)
+- [x] RBAC guard (deny by default), roles Owner / Admin / FinOps Analyst / Engineer / Viewer (ADR-014)
+- [x] Tenant switcher, create-your-first-organisation flow, members card
+- [x] Audit log for writes, denied access and audit-log reads (append-only)
+- [x] Tenant-isolation integration tests with Testcontainers: Postgres (12), API over HTTP (10), ClickHouse + Redis (5) (ADR-015)
+- [x] Module boundaries enforced with dependency-cruiser; Playwright e2e (3); integration + e2e jobs in CI (ADR-016)
 
 **Exit criteria:** `docker compose up` + `pnpm dev` give a signed-in user a tenant-scoped empty dashboard;
 CI green including scans; isolation tests pass.
+**Verified 2026-12-14 with Docker:** format, lint, `lint:deps`, typecheck, 104 unit tests (config 4, contracts 3, auth 20,
+analytics 6, worker 5, web 28, api 38), build and `pnpm audit --audit-level high` green; 27 integration tests green;
+Playwright (Edge) green against both the production builds and `pnpm dev`: alice signs in through Keycloak, sees Acme Corp as Owner,
+switches to Globex as Viewer, choice survives reload, signs out at the IdP; bob sees only Globex; session cookie httpOnly/Lax and no
+JWTs visible to page scripts. API returns 401 without a token. **Not yet run on GitHub** (nothing pushed).
 
 ## Next up
-- Push to GitHub (after Rifat's OK) and get CI + Security workflows green.
-- Step 2: tenancy & access (in progress).
+- Push to GitHub (after Rifat's OK) and get CI (build, integration, e2e) + Security workflows green; then Phase 1 is done.
+- Phase 2 (cloud connections & ingestion) only when Rifat says so.
 
 ## Open decisions
 - IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
@@ -64,8 +70,13 @@ CI green including scans; isolation tests pass.
 - ESLint 9 is end-of-life, so we use ESLint 10.17.
 - Container image scanning (Trivy image mode) arrives with the Dockerfiles.
 - `.claude/launch.json` (local preview config) is not committed.
+- Keycloak dev users `alice` / `bob` share `KC_DEV_USER_PASSWORD` from `.env`. After changing it (or the client secret), recreate the
+  container: `docker compose --env-file .env -f deploy/docker-compose.yml up -d --force-recreate keycloak`.
+- CI e2e does not upload Playwright traces yet (needs a SHA-pinned `actions/upload-artifact`); it prints server logs on failure.
+- Invitations, member management and API keys are not built yet (Phase 1 scope was sign-in, RBAC, switcher, audit).
 
 ## Session log
 - 2026-12-14: Project restarted from scratch. Initial CLAUDE.md, PROGRESS.md, .env.example pushed.
 - 2026-12-14: Master prompt rewritten. Stack moved from .NET + Azure Service Bus to TypeScript (Next.js, NestJS/Fastify) + BullMQ on Redis for speed and simplicity; full feature scope written out; performance budget and security-by-default sections added.
+- 2026-12-14: Phase 1 Step 2 (tenancy & access) built: db (RLS), auth (RBAC + jose), Keycloak realm, API identity/tenancy/audit modules with deny-by-default guards, web OIDC BFF with tenant switcher, analytics isolation (ClickHouse + Redis), dependency-cruiser, CI integration + e2e jobs. ADR-012…016 added.
 - 2026-12-14: Phase 1 Step 1 skeleton built on E: (moved off exFAT F:): monorepo, config/contracts packages, API (health, helmet, Redis rate limit, pino, OTel), worker (BullMQ heartbeat), web (Next 16 shell, nonce CSP, API status), docker compose, CI + security workflows. All checks green locally; Docker run pending. ADR-007…011 added.

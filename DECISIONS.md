@@ -60,3 +60,53 @@ enforced in `engines`). It only starts when `OTEL_EXPORTER_OTLP_ENDPOINT` is set
 (`@swc/core` allowed; `protobufjs` and `msgpackr-extract` denied); package permission requests denied (`@clickhouse/client` skills);
 pnpm's minimum-release-age policy stays on (`prettier` 3.10.3 and `vite` 8.4.3 excluded because they were pinned on release).
 CI runs `pnpm install --frozen-lockfile` and `pnpm audit --audit-level high`; all GitHub Actions are pinned to commit SHAs.
+
+## ADR-012 — Tenant isolation in Postgres with RLS, ENABLE not FORCE (Accepted, 2026-12-14)
+**Decision:** Every tenant table has Row-Level Security policies keyed on transaction-local settings `app.user_id` and
+`app.tenant_id`, set by `withContext()` (`set_config(..., true)`, so nothing leaks between pooled connections). The API connects
+as `finops_app` (NOLOGIN in migrations, LOGIN in compose; no superuser, no BYPASSRLS) with SELECT on tenant tables and
+SELECT + INSERT on `audit_log` only. RLS is **ENABLEd, not FORCEd**: tables are owned by the migration role, so a few
+`SECURITY DEFINER` functions owned by it (`app.current_role_in`, `app.resolve_oidc_user`, `app.create_tenant`) can do the
+privileged steps without the app role ever holding INSERT on `tenants`/`memberships`. `app.current_role_in` also avoids
+policy recursion on `memberships`. `audit_log` is append-only by triggers (UPDATE/DELETE/TRUNCATE raise 42501, even for owners);
+only Owner/Admin can read their tenant's log.
+**Consequences:** New tenant tables must add a policy and a grant in a migration; an integration test per table proves isolation.
+Writes beyond tenant creation will get narrow grants or definer functions as features need them.
+
+## ADR-013 — OIDC: jose in the API, openid-client + Redis sessions in the web app (Accepted, 2026-12-14)
+**Decision:** The API verifies bearer access tokens with **jose 6.3.1**: issuer, audience (`finops-api`, added by a Keycloak
+audience mapper), expiry, asymmetric algorithms only, keys from the JWKS found through discovery (issuer must match).
+The web app is a confidential client using **openid-client 6.9.1** (authorization code + PKCE S256, state, nonce) and acts as a
+backend-for-frontend: tokens stay on the server in a Redis session sealed with AES-256-GCM (HKDF key from `SESSION_SECRET`,
+storage key bound as associated data). The browser holds only a random session id in an httpOnly, SameSite=Lax cookie
+(`__Host-` prefixed and Secure on https), rotated at every sign-in. API calls are made server-side with bearer + `X-Tenant-Id`.
+Sign-out is POST + same-origin and ends the IdP session (RP-initiated logout). Plain-http issuers are accepted only on loopback.
+**Why:** No tokens reachable from page scripts; server-side revocation; works with Keycloak locally and Entra ID / any OIDC IdP later.
+**Consequences:** Users are created on first sign-in (`issuer + subject`), cached 5 minutes in the API. Server actions rely on
+Next.js's built-in Origin check for CSRF; route handlers that change state check Origin themselves.
+
+## ADR-014 — Deny-by-default access policies, audit semantics and two-phase rate limiting (Accepted, 2026-12-14)
+**Decision:** Every route declares exactly one policy: `@Public()`, `@UserScoped()` or `@RequirePermission(p)`. Global guards run
+AuthGuard → per-user/IP throttle → TenantAccessGuard (valid `X-Tenant-Id`, membership, role grants `p`) → per-tenant throttle.
+A route with no policy is refused. Non-members and members lacking the permission get the same 403. Every non-GET route carries
+`@Audited`; reading the audit log is audited too. A unit test walks all controllers and fails if a route breaks these rules.
+Refused tenant access is audited **inside the tenant** if the caller is a member, otherwise as a user-level entry (`tenant_id` NULL),
+so outsiders can never write into a tenant's log. Writes audit in the same transaction as the change where the service owns it.
+The RBAC matrix (`packages/auth`) is a strict ladder Viewer < Engineer < FinOps Analyst < Admin < Owner.
+**Amends ADR-009:** rate limits are now per user (or IP when anonymous) and per verified tenant (`RATE_LIMIT_TENANT_MAX`).
+
+## ADR-015 — Tenant isolation in ClickHouse and Redis (Accepted, 2026-12-14)
+**Decision:** All ClickHouse reads go through `packages/analytics` `buildTenantQuery`: tables, dimensions and measures come from an
+allow-list, every value is a bound parameter, the first predicate is always `tenant_id = {tenant_id:UUID}`, and row counts are capped.
+`tenant_id` leads every sort key. Redis tenant data lives under `t:{tenantId}:` (UUID-validated) through `TenantCache`, which
+invalidates a tenant by bumping a per-tenant version. Testcontainers tests prove tenant A cannot read B in both stores.
+**Follow-up (Phase 2):** add ClickHouse row policies on `getSetting('SQL_tenant_id')` for a dedicated app user, as defence in depth
+like Postgres RLS; the first analytics table (`cost_daily`, FOCUS column names) gets its ingestion pipeline then.
+
+## ADR-016 — Test and architecture tooling: Testcontainers, Playwright, dependency-cruiser (Accepted, 2026-12-14)
+**Decision:** **Testcontainers 12.2.2** for integration tests against real Postgres 17, ClickHouse and Redis (same images as compose);
+**Playwright 1.66.0** for end-to-end tests (system Edge locally, so no browser download; Chromium in CI);
+**dependency-cruiser 18.9.1** enforces module boundaries (API modules only via `index.ts`, shared infra never imports modules,
+packages never import apps, browser code never imports `apps/web/lib/server`, no cycles). All three run in CI.
+Also added with this step: drizzle-orm 0.45.4, drizzle-kit 0.31.11, pg 8.23.1 (ADR-005 stack), ioredis and @clickhouse/client
+in the packages that need them.
