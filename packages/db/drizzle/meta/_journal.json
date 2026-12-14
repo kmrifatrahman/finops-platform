@@ -15,6 +15,20 @@
       "when": 1797245618667,
       "tag": "0001_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797249213495,
+      "tag": "0002_cloud_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797249216263,
+      "tag": "0003_cloud_connections_rls",
+      "breakpoints": true
     }
   ]
 }

@@ -463,6 +463,12 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  packages/connectors:
+    dependencies:
+      '@finops/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
   packages/contracts:
     dependencies:
       zod:

@@ -1,8 +1,9 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   auditLog,
+  cloudConnections,
   createDb,
   createTenant,
   type Db,
@@ -187,5 +188,92 @@ describe('privileged operations', () => {
 
   it('resolves the same user for the same identity', async () => {
     expect(await resolveOidcUser(db, identity(DEV_USERS.alice))).toBe(alice);
+  });
+});
+
+describe('cloud connections', () => {
+  const connection = (tenantId: string, createdBy: string, name: string) => ({
+    tenantId,
+    provider: 'aws' as const,
+    name,
+    config: { accountId: '111111111111' },
+    externalId: 'ext-' + name,
+    createdBy,
+  });
+
+  it('lets owners and admins create connections in their own tenant only', async () => {
+    await withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+      tx.insert(cloudConnections).values(connection(ACME, alice, 'acme-prod')),
+    );
+    await withContext(db, { userId: bob, tenantId: GLOBEX }, (tx) =>
+      tx.insert(cloudConnections).values(connection(GLOBEX, bob, 'globex-prod')),
+    );
+    // bob is not a member of Acme
+    await expect(
+      withContext(db, { userId: bob, tenantId: ACME }, (tx) =>
+        tx.insert(cloudConnections).values(connection(ACME, bob, 'sneaky')),
+      ),
+    ).rejects.toMatchObject(pgError('42501', /row-level security/));
+    // alice is only a Viewer in Globex
+    await expect(
+      withContext(db, { userId: alice, tenantId: GLOBEX }, (tx) =>
+        tx.insert(cloudConnections).values(connection(GLOBEX, alice, 'viewer-attempt')),
+      ),
+    ).rejects.toMatchObject(pgError('42501', /row-level security/));
+    // cannot claim to be someone else
+    await expect(
+      withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+        tx.insert(cloudConnections).values(connection(ACME, bob, 'spoofed-creator')),
+      ),
+    ).rejects.toMatchObject(pgError('42501', /row-level security/));
+  });
+
+  it('shows connections only inside the current tenant', async () => {
+    const names = (userId: string, tenantId: string) =>
+      withContext(db, { userId, tenantId }, (tx) =>
+        tx.select({ name: cloudConnections.name }).from(cloudConnections),
+      ).then((rows) => rows.map((r) => r.name).sort());
+    expect(await names(alice, ACME)).toEqual(['acme-prod']);
+    expect(await names(alice, GLOBEX)).toEqual(['globex-prod']); // viewer can read
+    expect(await names(bob, ACME)).toEqual([]); // not a member
+    expect(await names(bob, GLOBEX)).toEqual(['globex-prod']);
+  });
+
+  it('stops viewers from changing or deleting connections', async () => {
+    const result = await withContext(db, { userId: alice, tenantId: GLOBEX }, async (tx) => {
+      const updated = await tx
+        .update(cloudConnections)
+        .set({ name: 'renamed' })
+        .where(eq(cloudConnections.name, 'globex-prod'))
+        .returning();
+      const deleted = await tx
+        .delete(cloudConnections)
+        .where(eq(cloudConnections.name, 'globex-prod'))
+        .returning();
+      return { updated: updated.length, deleted: deleted.length };
+    });
+    expect(result).toEqual({ updated: 0, deleted: 0 });
+  });
+
+  it('keeps tenant, provider and external id immutable, even for owners', async () => {
+    for (const change of [
+      { tenantId: GLOBEX },
+      { provider: 'gcp' as const },
+      { externalId: 'swapped' },
+    ]) {
+      await expect(
+        withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+          tx.update(cloudConnections).set(change).where(eq(cloudConnections.name, 'acme-prod')),
+        ),
+      ).rejects.toMatchObject(pgError('42501', /permission denied/));
+    }
+    const renamed = await withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+      tx
+        .update(cloudConnections)
+        .set({ name: 'acme-production' })
+        .where(eq(cloudConnections.name, 'acme-prod'))
+        .returning({ name: cloudConnections.name }),
+    );
+    expect(renamed).toEqual([{ name: 'acme-production' }]);
   });
 });
