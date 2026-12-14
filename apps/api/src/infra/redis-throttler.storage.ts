@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { type ThrottlerStorage } from '@nestjs/throttler';
 import { type Redis } from 'ioredis';
+import { errorMessage } from '../error-message.js';
 
 // Fixed-window counter with a block key, executed atomically in Redis.
 // Returns { hits, hitsTtlMs, blocked (0/1), blockTtlMs }.
@@ -63,7 +64,7 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
         timeToBlockExpire: toSeconds(blockTtl),
       };
     } catch (error) {
-      this.logger.warn(`Rate limit storage unavailable, allowing request: ${String(error)}`);
+      this.logger.warn(`Rate limit storage unavailable, allowing request: ${errorMessage(error)}`);
       return { totalHits: 0, timeToExpire: toSeconds(ttl), isBlocked: false, timeToBlockExpire: 0 };
     }
   }

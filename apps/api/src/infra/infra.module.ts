@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import pg from 'pg';
+import { errorMessage } from '../error-message.js';
 import { type DependencyCheck } from '../health/dependency-check.js';
 import { RedisThrottlerStorage } from './redis-throttler.storage.js';
 import {
@@ -61,7 +62,7 @@ export class InfraModule {
               idleTimeoutMillis: 30_000,
             });
             pool.on('error', (error) => {
-              logger.warn(`Idle Postgres client error: ${error.message}`);
+              logger.warn(`Idle Postgres client error: ${errorMessage(error)}`);
             });
             return pool;
           },
@@ -86,7 +87,7 @@ export class InfraModule {
               maxRetriesPerRequest: 1,
             });
             redis.on('error', (error: Error) => {
-              logger.warn(`Redis error: ${error.message}`);
+              logger.warn(`Redis error: ${errorMessage(error)}`);
             });
             return redis;
           },
