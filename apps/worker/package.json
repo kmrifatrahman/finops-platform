@@ -1,0 +1,27 @@
+{
+  "name": "@finops/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "node --watch --import @swc-node/register/esm-register --import ./src/otel.ts src/main.ts",
+    "start": "node --import ./dist/otel.js dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@finops/config": "workspace:*",
+    "@opentelemetry/auto-instrumentations-node": "0.84.1",
+    "@opentelemetry/sdk-node": "0.302.0",
+    "bullmq": "6.7.14",
+    "import-in-the-middle": "3.7.2",
+    "ioredis": "6.1.1",
+    "pino": "10.4.0"
+  },
+  "devDependencies": {
+    "@swc-node/register": "1.12.1",
+    "@swc/core": "1.16.30"
+  }
+}

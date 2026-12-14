@@ -12,6 +12,7 @@ minimumReleaseAgeExclude:
 allowBuilds:
   '@swc/core': true
   protobufjs: false
+  msgpackr-extract: false
 permissions:
   '@clickhouse/client':
     skills: false
