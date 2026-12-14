@@ -1,0 +1,10 @@
+{
+  "realm": "finops",
+  "enabled": true,
+  "displayName": "FinOps (local)",
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "bruteForceProtected": true,
+  "clients": []
+}
