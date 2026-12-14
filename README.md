@@ -12,5 +12,22 @@ ClickHouse · Redis · OIDC (Keycloak locally) · Azure Container Apps.
 - [DECISIONS.md](DECISIONS.md): architecture decisions
 
 ## Local setup
-1. Copy `.env.example` to `.env` and fill in values (never commit `.env`).
-2. Setup commands (`docker compose up`, `pnpm install`, `pnpm dev`) arrive with the Phase 1 skeleton.
+
+Prerequisites: Node.js 24 (>= 24.11.1), pnpm 12.29.0 (`npm i -g pnpm@12.29.0`), Docker Desktop.
+The repo must live on an NTFS (or other link-capable) drive; pnpm cannot work on exFAT.
+
+1. Copy `.env.example` to `.env` and replace every `CHANGE_ME` (never commit `.env`).
+2. `pnpm install`
+3. `pnpm infra:up` starts Postgres, ClickHouse, Redis, Keycloak and Mailpit and waits until healthy.
+4. `pnpm build`, then `pnpm dev` (web on :3000, API on :4000, worker).
+
+| Service | URL |
+|---|---|
+| Web | http://localhost:3000 |
+| API health | http://localhost:4000/health/live, http://localhost:4000/health/ready |
+| Keycloak admin | http://localhost:8080 (user `admin`, password from `.env`) |
+| Mailpit | http://localhost:8025 |
+| ClickHouse HTTP | http://localhost:8123 |
+
+Checks (same as CI): `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`.
+Stop the dependencies with `pnpm infra:down` (data volumes are kept).
