@@ -17,21 +17,23 @@ Current phase: **1 — Foundation**
 
 ## Phase 1 — Foundation checklist
 
-### Step 1: runnable skeleton (code done 2026-12-14; Docker run pending)
+### Step 1: runnable skeleton (done and verified locally 2026-12-14; GitHub CI pending push)
 - [x] pnpm + Turborepo monorepo, tsconfig/eslint/prettier shared config
 - [x] `packages/config`: Zod-validated env loading
 - [x] `packages/contracts`: first shared schemas (health)
 - [x] `apps/api`: NestJS on Fastify, `/health/live` + `/health/ready` (Postgres, ClickHouse, Redis), helmet, rate limit, pino, OpenTelemetry
 - [x] `apps/worker`: BullMQ worker shell with a heartbeat job
 - [x] `apps/web`: Next.js app shell (layout, empty dashboard, API status), Tailwind 4 + shadcn/ui, nonce CSP
-- [~] docker compose: Postgres, ClickHouse, Redis, Keycloak, Mailpit (written; **not yet run**, Docker not installed)
+- [x] docker compose: Postgres, ClickHouse, Redis, Keycloak, Mailpit (all 5 healthy via `pnpm infra:up`)
 - [~] GitHub Actions: lint, typecheck, test, build, CodeQL, gitleaks, Trivy; Dependabot (written and run locally; **not yet run on GitHub**, nothing pushed)
 - [x] Vitest in every package: 32 tests (config 4, contracts 3, api 12, worker 5, web 8)
 
 **Verified 2026-12-14 (without Docker):** `pnpm install --frozen-lockfile`, format, lint, typecheck, test, build all green;
 `pnpm audit --audit-level high` passes. Built API: `/health/live` 200 with helmet headers; `/health/ready` 503 naming all three stores as down.
 Web (prod build): 200 with per-request CSP nonce, dashboard shows "API degraded" and per-store status. API and worker dev scripts start.
-**Still to verify:** `pnpm infra:up`, `/health/ready` 200, worker heartbeat in Redis, rate limit via the Redis Lua script, dashboard "API operational".
+**Verified with Docker (Docker 29.10.1):** `/health/ready` 200 (all three stores up); `finops_app` role has no superuser/BYPASSRLS;
+worker heartbeat key written with TTL; Redis Lua rate limit gives 200,200,200,429,429 at limit 3 and is shared across API instances;
+dashboard shows "API operational".
 
 ### Step 2: tenancy & access
 - [ ] Drizzle schema: tenants, users, memberships, roles, audit_log; Postgres RLS policies
@@ -45,15 +47,13 @@ Web (prod build): 200 with per-request CSP nonce, dashboard shows "API degraded"
 CI green including scans; isolation tests pass.
 
 ## Next up
-- Install Docker Desktop (Rifat), then finish Step 1 verification: `pnpm infra:up`, health ready 200, heartbeat key, rate limit, dashboard green.
 - Push to GitHub (after Rifat's OK) and get CI + Security workflows green.
-- Then Step 2: tenancy & access.
+- Step 2: tenancy & access (in progress).
 
 ## Open decisions
 - IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
 
 ## Blockers / needs from Rifat
-- **Docker Desktop is not installed**, so docker compose and the ready-state checks can't run yet.
 - **OK to push** the Step 1 commits to `origin` (github.com/kmrifatrahman/finops-platform).
 - Product name: the web shell says **"CloudOpt"** (from the folder name); README/repo say "FinOps Platform". Which one? Entra ID app registration only needed when moving off local Keycloak.
 
