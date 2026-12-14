@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { Redis } from 'ioredis';
 
 const password = process.env.KC_DEV_USER_PASSWORD ?? '';
 
@@ -56,4 +57,26 @@ test('the session cookie is httpOnly and tokens never reach the browser', async 
   expect(session?.sameSite).toBe('Lax');
   const visible = await page.evaluate(() => document.cookie + document.documentElement.outerHTML);
   expect(visible).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}\.eyJ/); // no JWTs in page or script-visible cookies
+});
+
+test('a sign-in that outlived its login flow still completes', async ({ page }) => {
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/realms\/finops\/protocol\/openid-connect\/auth/);
+
+  // Simulate the login page being left open past the flow lifetime: drop the pending flow.
+  const redis = new Redis(process.env.REDIS_URL ?? '');
+  try {
+    const keys = await redis.keys('web:oidc-flow:*');
+    if (keys.length > 0) await redis.del(...keys);
+  } finally {
+    redis.disconnect();
+  }
+
+  await page.locator('#username').fill('alice');
+  await page.locator('#password').fill(password);
+  await page.locator('#kc-login').click();
+
+  // The callback restarts sign-in once; Keycloak's session completes it without a second prompt.
+  await expect(page).toHaveURL(/localhost:3000\/$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Acme Corp');
 });

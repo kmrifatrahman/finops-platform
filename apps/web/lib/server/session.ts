@@ -7,7 +7,9 @@ import { redis } from './redis';
 import { deriveKey, seal, unseal } from './seal';
 
 const SESSION_TTL_SECONDS = 10 * 60 * 60; // matches the IdP's maximum SSO session
-const FLOW_TTL_SECONDS = 10 * 60;
+// Matches Keycloak's login-page lifespan (accessCodeLifespanLogin, 30 min): a shorter value rejects
+// people who took their time on the login page even though the IdP accepted them.
+export const FLOW_TTL_SECONDS = 30 * 60;
 const REFRESH_SKEW_MS = 30_000;
 
 const sessionSchema = z.object({
@@ -37,6 +39,11 @@ export function sessionCookieName(): string {
 
 export function flowCookieName(): string {
   return isSecure() ? '__Host-finops_flow' : 'finops_flow';
+}
+
+/** Marks that the callback already restarted sign-in once, so a lost flow can't cause a loop. */
+export function retryCookieName(): string {
+  return isSecure() ? '__Host-finops_auth_retry' : 'finops_auth_retry';
 }
 
 export function cookieOptions(maxAge: number) {

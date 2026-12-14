@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { callbackUrl, client, oidcConfig, safeReturnTo } from '@/lib/server/oidc';
-import { cookieOptions, flowCookieName, newId, saveFlow } from '@/lib/server/session';
+import {
+  cookieOptions,
+  FLOW_TTL_SECONDS,
+  flowCookieName,
+  newId,
+  saveFlow,
+} from '@/lib/server/session';
 
 /** Starts the authorization code flow with PKCE, state and nonce. */
 export async function GET(request: Request): Promise<NextResponse> {
@@ -25,6 +31,6 @@ export async function GET(request: Request): Promise<NextResponse> {
     nonce,
   });
   const response = NextResponse.redirect(url, 303);
-  response.cookies.set(flowCookieName(), flowId, cookieOptions(600));
+  response.cookies.set(flowCookieName(), flowId, cookieOptions(FLOW_TTL_SECONDS));
   return response;
 }

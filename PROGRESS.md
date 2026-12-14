@@ -59,7 +59,8 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
 - [x] Provider configs with strict validation; per-connection random AWS external ID
 - [x] Read-only onboarding templates: AWS CloudFormation, Azure Bicep, GCP gcloud + Terraform (tests fail on any write grant)
 - [x] API: list / create / get / delete / onboarding, audited; web: list, add form, setup page with copy/download
-**Verified:** format, lint, boundaries, typecheck, build, audit green; 130 unit tests; 35 integration tests (Postgres RLS 16, API over HTTP 14, ClickHouse + Redis 5); 4 Playwright tests (Edge, against `pnpm dev`).
+**Verified:** format, lint, boundaries, typecheck, build, audit green; 135 unit tests; 35 integration tests (Postgres RLS 16, API over HTTP 14, ClickHouse + Redis 5); 5 Playwright tests (Edge, against `pnpm dev`).
+- Fix: a sign-in that sat on the Keycloak page for more than 10 minutes failed with "sign-in attempt expired". The login flow now lives 30 minutes (matching Keycloak) and the callback restarts sign-in once if the flow is gone.
 
 ### Step 2: ingestion pipeline (next)
 - [ ] FOCUS line-item table + daily rollup rebuild in ClickHouse; ClickHouse row policies (ADR-015 follow-up)
