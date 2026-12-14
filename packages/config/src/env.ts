@@ -1,0 +1,86 @@
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { config as loadDotenv } from 'dotenv';
+import { z } from 'zod';
+
+const optionalString = z.string().min(1).optional();
+
+export const baseEnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  OTEL_SERVICE_NAME: optionalString,
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+});
+
+export const apiEnvSchema = baseEnvSchema.extend({
+  API_HOST: z.string().default('0.0.0.0'),
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  WEB_URL: z.url(),
+  DATABASE_APP_URL: z.url(),
+  CLICKHOUSE_URL: z.url(),
+  CLICKHOUSE_DB: z.string().min(1),
+  CLICKHOUSE_USER: z.string().min(1),
+  CLICKHOUSE_PASSWORD: z.string().min(1),
+  REDIS_URL: z.url(),
+  RATE_LIMIT_TTL_SECONDS: z.coerce.number().int().positive().default(60),
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
+});
+
+export const workerEnvSchema = baseEnvSchema.extend({
+  REDIS_URL: z.url(),
+  WORKER_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).default(30_000),
+});
+
+export type BaseEnv = z.infer<typeof baseEnvSchema>;
+export type ApiEnv = z.infer<typeof apiEnvSchema>;
+export type WorkerEnv = z.infer<typeof workerEnvSchema>;
+
+/** Thrown when the environment does not match the schema. Lists keys and reasons, never values. */
+export class EnvValidationError extends Error {
+  constructor(readonly issues: string[]) {
+    super(`Invalid environment configuration:\n  - ${issues.join('\n  - ')}`);
+    this.name = 'EnvValidationError';
+  }
+}
+
+/** Walks up from `startDir` to the workspace root (pnpm-workspace.yaml) looking for a `.env` file. */
+export function findEnvFile(startDir: string = process.cwd()): string | undefined {
+  let dir = startDir;
+  for (;;) {
+    const candidate = join(dir, '.env');
+    if (existsSync(candidate)) return candidate;
+    const parent = dirname(dir);
+    if (existsSync(join(dir, 'pnpm-workspace.yaml')) || parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+export interface LoadEnvOptions {
+  /** Variables to validate. Defaults to process.env after loading the nearest .env file. */
+  source?: Record<string, string | undefined>;
+}
+
+/**
+ * Validates environment variables against a Zod schema. Values already set in the process
+ * environment win over the .env file. Empty strings are treated as unset.
+ */
+export function loadEnv<S extends z.ZodType>(schema: S, options: LoadEnvOptions = {}): z.infer<S> {
+  let source = options.source;
+  if (!source) {
+    const envFile = findEnvFile();
+    if (envFile) loadDotenv({ path: envFile, quiet: true });
+    source = process.env;
+  }
+
+  const cleaned = Object.fromEntries(
+    Object.entries(source).filter(([, value]) => value !== undefined && value !== ''),
+  );
+
+  const result = schema.safeParse(cleaned);
+  if (!result.success) {
+    throw new EnvValidationError(
+      result.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`),
+    );
+  }
+  return result.data;
+}
