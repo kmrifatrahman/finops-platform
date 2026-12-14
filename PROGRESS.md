@@ -1,13 +1,13 @@
 # PROGRESS — Multi-Cloud FinOps Intelligence SaaS
 
 Fresh start: 2026-12-14
-Current phase: **1 — Foundation**
+Current phase: **2 — Cloud connections & ingestion**
 
 ## Phase status
 | # | Phase | Status |
 |---|---|---|
-| 1 | Foundation | 🟡 In progress |
-| 2 | Cloud connections & ingestion (FOCUS) | ⚪ Not started |
+| 1 | Foundation | ✅ Done (CI and Security green on GitHub, 2026-12-14) |
+| 2 | Cloud connections & ingestion (FOCUS) | 🟡 In progress (dev mode, ADR-017) |
 | 3 | Cost analytics & allocation | ⚪ Not started |
 | 4 | Inventory & utilisation | ⚪ Not started |
 | 5 | Recommendation engine | ⚪ Not started |
@@ -17,7 +17,7 @@ Current phase: **1 — Foundation**
 
 ## Phase 1 — Foundation checklist
 
-### Step 1: runnable skeleton (done and verified locally 2026-12-14; GitHub CI pending push)
+### Step 1: runnable skeleton (done; verified locally and on GitHub 2026-12-14)
 - [x] pnpm + Turborepo monorepo, tsconfig/eslint/prettier shared config
 - [x] `packages/config`: Zod-validated env loading
 - [x] `packages/contracts`: first shared schemas (health)
@@ -35,7 +35,7 @@ Web (prod build): 200 with per-request CSP nonce, dashboard shows "API degraded"
 worker heartbeat key written with TTL; Redis Lua rate limit gives 200,200,200,429,429 at limit 3 and is shared across API instances;
 dashboard shows "API operational".
 
-### Step 2: tenancy & access (done and verified locally 2026-12-14; GitHub CI pending push)
+### Step 2: tenancy & access (done; verified locally and on GitHub 2026-12-14)
 - [x] Drizzle schema: tenants, users, memberships (role enum), audit_log; Postgres RLS policies (ADR-012)
 - [x] OIDC sign-in with Keycloak: web BFF with sealed Redis sessions; API JWT validation with jose (ADR-013)
 - [x] RBAC guard (deny by default), roles Owner / Admin / FinOps Analyst / Engineer / Viewer (ADR-014)
@@ -50,17 +50,32 @@ CI green including scans; isolation tests pass.
 analytics 6, worker 5, web 28, api 38), build and `pnpm audit --audit-level high` green; 27 integration tests green;
 Playwright (Edge) green against both the production builds and `pnpm dev`: alice signs in through Keycloak, sees Acme Corp as Owner,
 switches to Globex as Viewer, choice survives reload, signs out at the IdP; bob sees only Globex; session cookie httpOnly/Lax and no
-JWTs visible to page scripts. API returns 401 without a token. **Not yet run on GitHub** (nothing pushed).
+JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12-14):** CI (build, integration, e2e) and Security (CodeQL, gitleaks, Trivy) green.
+
+## Phase 2 — Cloud connections & ingestion checklist (dev mode: no real cloud resources, ADR-017)
+
+### Step 1: cloud connections (done and verified locally 2026-12-14; not pushed)
+- [x] `cloud_connections` table with RLS (members read, Owner/Admin write; tenant/provider/external ID immutable)
+- [x] Provider configs with strict validation; per-connection random AWS external ID
+- [x] Read-only onboarding templates: AWS CloudFormation, Azure Bicep, GCP gcloud + Terraform (tests fail on any write grant)
+- [x] API: list / create / get / delete / onboarding, audited; web: list, add form, setup page with copy/download
+**Verified:** format, lint, boundaries, typecheck, build, audit green; 130 unit tests; 35 integration tests (Postgres RLS 16, API over HTTP 14, ClickHouse + Redis 5); 4 Playwright tests (Edge, against `pnpm dev`).
+
+### Step 2: ingestion pipeline (next)
+- [ ] FOCUS line-item table + daily rollup rebuild in ClickHouse; ClickHouse row policies (ADR-015 follow-up)
+- [ ] Raw file store (local disk in dev), versioned per billing period loads (restatements), currency conversion (ECB)
+- [ ] BullMQ schedules per connection, on-demand sync, retries; cache invalidation per tenant; sample FOCUS fixtures per provider
+### Step 3: provider connectors (AWS S3/STS, Azure Blob, GCP BigQuery) with mocked SDKs; health checks with exact missing permissions
+### Step 4: real-cloud check against sandbox accounts (only with Rifat's yes per action)
 
 ## Next up
-- Push to GitHub (after Rifat's OK) and get CI (build, integration, e2e) + Security workflows green; then Phase 1 is done.
-- Phase 2 (cloud connections & ingestion) only when Rifat says so.
+- Phase 2 Step 2: ingestion pipeline.
 
 ## Open decisions
 - IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
 
 ## Blockers / needs from Rifat
-- **OK to push** the Step 1 commits to `origin` (github.com/kmrifatrahman/finops-platform).
+- OK to push the Phase 2 Step 1 commits.
 - Product name: the web shell says **"CloudOpt"** (from the folder name); README/repo say "FinOps Platform". Which one? Entra ID app registration only needed when moving off local Keycloak.
 
 ## Known issues / notes
@@ -78,5 +93,6 @@ JWTs visible to page scripts. API returns 401 without a token. **Not yet run on 
 ## Session log
 - 2026-12-14: Project restarted from scratch. Initial CLAUDE.md, PROGRESS.md, .env.example pushed.
 - 2026-12-14: Master prompt rewritten. Stack moved from .NET + Azure Service Bus to TypeScript (Next.js, NestJS/Fastify) + BullMQ on Redis for speed and simplicity; full feature scope written out; performance budget and security-by-default sections added.
+- 2026-12-14: Pushed Phase 1 (19 commits); CI and Security green on GitHub. Phase 2 started in dev mode (ADR-017). Step 1 (cloud connections: RLS table, read-only onboarding templates, API, web pages) built and verified locally.
 - 2026-12-14: Phase 1 Step 2 (tenancy & access) built: db (RLS), auth (RBAC + jose), Keycloak realm, API identity/tenancy/audit modules with deny-by-default guards, web OIDC BFF with tenant switcher, analytics isolation (ClickHouse + Redis), dependency-cruiser, CI integration + e2e jobs. ADR-012…016 added.
 - 2026-12-14: Phase 1 Step 1 skeleton built on E: (moved off exFAT F:): monorepo, config/contracts packages, API (health, helmet, Redis rate limit, pino, OTel), worker (BullMQ heartbeat), web (Next 16 shell, nonce CSP, API status), docker compose, CI + security workflows. All checks green locally; Docker run pending. ADR-007…011 added.

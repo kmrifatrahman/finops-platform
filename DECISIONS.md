@@ -110,3 +110,21 @@ like Postgres RLS; the first analytics table (`cost_daily`, FOCUS column names) 
 packages never import apps, browser code never imports `apps/web/lib/server`, no cycles). All three run in CI.
 Also added with this step: drizzle-orm 0.45.4, drizzle-kit 0.31.11, pg 8.23.1 (ADR-005 stack), ioredis and @clickhouse/client
 in the packages that need them.
+
+## ADR-017 — Phase 2 in development mode: no platform identities, local raw-file store, ECB rates (Accepted, 2026-12-14)
+**Context:** We are in development, not production (Rifat, 2026-12-14). Phase 2 needs ways to reach customer clouds, store raw
+billing files and convert currencies.
+**Decision:**
+- **Platform identity:** none is created in AWS, Azure or GCP during development. `AWS_PLATFORM_ROLE_ARN`,
+  `AZURE_PLATFORM_CLIENT_ID` and `GCP_PLATFORM_SERVICE_ACCOUNT` stay empty; onboarding templates then use placeholders and the UI
+  warns they are for review only. Connectors use each SDK's standard credential chain so a developer can test against a sandbox
+  with their own credentials. Target design for go-live (Phase 8, needs Rifat's yes per resource): Azure managed identity as the
+  root; multi-tenant Entra app (Azure), OIDC federation into one platform AWS role that assumes customer roles with the
+  per-connection external ID (AWS), workload identity pool trusting the managed identity (GCP).
+- **Raw billing files:** local disk behind a small storage interface in development; Azure Blob Storage implementation at go-live.
+  No emulator container added.
+- **Exchange rates:** European Central Bank daily reference rates, cached locally; tests use fixed rates and never call the ECB.
+- **Connections hold identifiers only.** Each AWS connection gets a random 48-hex-character external ID (confused-deputy
+  protection); templates grant read-only access only, enforced by unit tests; strict input formats because values are written
+  into CloudFormation, Bicep, Terraform and shell scripts. GCP ingestion reads the standard detailed usage cost export table and
+  maps it to FOCUS in our SQL (AWS and Azure use their native FOCUS exports).
