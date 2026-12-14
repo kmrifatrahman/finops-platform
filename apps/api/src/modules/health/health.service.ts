@@ -5,8 +5,8 @@ import {
   type Readiness,
 } from '@finops/contracts';
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { errorMessage } from '../error-message.js';
-import { HEALTH_CHECKS } from '../infra/tokens.js';
+import { errorMessage } from '../../error-message.js';
+import { HEALTH_CHECKS } from '../../infra/tokens.js';
 import { type DependencyCheck } from './dependency-check.js';
 
 export const CHECK_TIMEOUT_MS = 2_000;

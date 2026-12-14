@@ -1,10 +1,12 @@
 import { type Liveness, type Readiness } from '@finops/contracts';
 import { Controller, Get, Header, HttpStatus, Res } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
+import { Public } from '../../common/index.js';
 import { type FastifyReply } from 'fastify';
 import { HealthService } from './health.service.js';
 
 @Controller('health')
+@Public()
 export class HealthController {
   constructor(private readonly health: HealthService) {}
 

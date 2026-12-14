@@ -26,6 +26,7 @@ export const apiEnvSchema = baseEnvSchema.extend({
   OIDC_API_AUDIENCE: z.string().min(1),
   RATE_LIMIT_TTL_SECONDS: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
+  RATE_LIMIT_TENANT_MAX: z.coerce.number().int().positive().default(3000),
 });
 
 export const workerEnvSchema = baseEnvSchema.extend({

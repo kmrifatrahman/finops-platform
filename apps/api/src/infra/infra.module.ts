@@ -1,4 +1,6 @@
 import { createClient, type ClickHouseClient } from '@clickhouse/client';
+import { createAccessTokenVerifier } from '@finops/auth';
+import { createDb } from '@finops/db';
 import { type ApiEnv } from '@finops/config';
 import {
   type DynamicModule,
@@ -12,11 +14,13 @@ import {
 import { Redis } from 'ioredis';
 import pg from 'pg';
 import { errorMessage } from '../error-message.js';
-import { type DependencyCheck } from '../health/dependency-check.js';
+import { type DependencyCheck } from '../modules/health/dependency-check.js';
 import { RedisThrottlerStorage } from './redis-throttler.storage.js';
 import {
+  ACCESS_TOKEN_VERIFIER,
   API_ENV,
   CLICKHOUSE,
+  DB,
   HEALTH_CHECKS,
   PG_POOL,
   RATE_LIMIT_STORAGE,
@@ -66,6 +70,15 @@ export class InfraModule {
             });
             return pool;
           },
+        },
+        { provide: DB, inject: [PG_POOL], useFactory: (pool: pg.Pool) => createDb(pool) },
+        {
+          provide: ACCESS_TOKEN_VERIFIER,
+          useFactory: () =>
+            createAccessTokenVerifier({
+              issuer: env.OIDC_ISSUER_URL,
+              audience: env.OIDC_API_AUDIENCE,
+            }),
         },
         {
           provide: CLICKHOUSE,
@@ -124,7 +137,16 @@ export class InfraModule {
         },
         InfraLifecycle,
       ],
-      exports: [API_ENV, PG_POOL, CLICKHOUSE, REDIS, RATE_LIMIT_STORAGE, HEALTH_CHECKS],
+      exports: [
+        API_ENV,
+        PG_POOL,
+        DB,
+        ACCESS_TOKEN_VERIFIER,
+        CLICKHOUSE,
+        REDIS,
+        RATE_LIMIT_STORAGE,
+        HEALTH_CHECKS,
+      ],
     };
   }
 }

@@ -1,5 +1,6 @@
 import helmet from '@fastify/helmet';
 import { type ApiEnv } from '@finops/config';
+import { TENANT_HEADER } from '@finops/contracts';
 import { type NestFastifyApplication } from '@nestjs/platform-fastify';
 
 /** HTTP hardening shared by the real server and the tests. */
@@ -18,5 +19,6 @@ export async function configureApp(
     origin: env.WEB_URL,
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    allowedHeaders: ['authorization', 'content-type', TENANT_HEADER],
   });
 }

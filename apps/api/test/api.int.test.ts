@@ -1,0 +1,237 @@
+import 'reflect-metadata';
+import { createAccessTokenVerifier } from '@finops/auth';
+import { apiEnvSchema } from '@finops/config';
+import {
+  auditLogPageSchema,
+  currentTenantSchema,
+  meSchema,
+  membersSchema,
+  tenantSchema,
+} from '@finops/contracts';
+import { DEV_TENANTS, DEV_USERS } from '@finops/db';
+import { startTestDatabase, TEST_ISSUER, type TestDatabase } from '@finops/db/testing';
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Test } from '@nestjs/testing';
+import { ThrottlerStorageService } from '@nestjs/throttler';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AppModule } from '../src/app.module.js';
+import { configureApp } from '../src/configure-app.js';
+import { ACCESS_TOKEN_VERIFIER, RATE_LIMIT_STORAGE } from '../src/infra/tokens.js';
+
+type PrivateKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
+
+const AUDIENCE = 'finops-api';
+const ACME = DEV_TENANTS.acme.id;
+const GLOBEX = DEV_TENANTS.globex.id;
+
+let database: TestDatabase;
+let app: NestFastifyApplication;
+let signingKey: PrivateKey;
+
+const tokenFor = (user: (typeof DEV_USERS)[keyof typeof DEV_USERS]) =>
+  new SignJWT({ email: user.email, name: user.displayName })
+    .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+    .setIssuer(TEST_ISSUER)
+    .setAudience(AUDIENCE)
+    .setSubject(user.subject)
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(signingKey);
+
+async function call(
+  method: 'GET' | 'POST',
+  url: string,
+  opts: { user?: (typeof DEV_USERS)[keyof typeof DEV_USERS]; tenant?: string; body?: unknown } = {},
+) {
+  const headers: Record<string, string> = {};
+  if (opts.user) headers.authorization = `Bearer ${await tokenFor(opts.user)}`;
+  if (opts.tenant) headers['x-tenant-id'] = opts.tenant;
+  return app.inject({
+    method,
+    url,
+    headers,
+    ...(opts.body === undefined ? {} : { payload: opts.body as Record<string, unknown> }),
+  });
+}
+
+beforeAll(async () => {
+  database = await startTestDatabase();
+  const keys = await generateKeyPair('RS256');
+  signingKey = keys.privateKey;
+  const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'test', alg: 'RS256' };
+
+  const env = apiEnvSchema.parse({
+    NODE_ENV: 'test',
+    LOG_LEVEL: 'silent',
+    WEB_URL: 'http://localhost:3000',
+    DATABASE_APP_URL: database.appUrl,
+    CLICKHOUSE_URL: 'http://127.0.0.1:1',
+    CLICKHOUSE_DB: 'finops',
+    CLICKHOUSE_USER: 'finops',
+    CLICKHOUSE_PASSWORD: 'unused',
+    REDIS_URL: 'redis://127.0.0.1:1',
+    OIDC_ISSUER_URL: TEST_ISSUER,
+    OIDC_API_AUDIENCE: AUDIENCE,
+  });
+
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule.register(env)] })
+    .overrideProvider(ACCESS_TOKEN_VERIFIER)
+    .useValue(
+      createAccessTokenVerifier({
+        issuer: TEST_ISSUER,
+        audience: AUDIENCE,
+        getKey: createLocalJWKSet({ keys: [jwk] }),
+      }),
+    )
+    .overrideProvider(RATE_LIMIT_STORAGE)
+    .useValue(new ThrottlerStorageService())
+    .compile();
+  app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), {
+    logger: false,
+  });
+  await configureApp(app, env);
+  await app.init();
+  await app.getHttpAdapter().getInstance().ready();
+});
+
+afterAll(async () => {
+  await app.close();
+  await database.stop();
+});
+
+describe('identity', () => {
+  it('rejects missing and forged tokens', async () => {
+    expect((await call('GET', '/me')).statusCode).toBe(401);
+    const forged = await new SignJWT({})
+      .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+      .setIssuer(TEST_ISSUER)
+      .setAudience(AUDIENCE)
+      .setSubject(DEV_USERS.alice.subject)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign((await generateKeyPair('RS256')).privateKey);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/me',
+      headers: { authorization: `Bearer ${forged}` },
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('returns the caller and their tenants', async () => {
+    const res = await call('GET', '/me', { user: DEV_USERS.alice });
+    expect(res.statusCode).toBe(200);
+    const me = meSchema.parse(res.json());
+    expect(me.user.email).toBe('alice@acme.test');
+    expect(me.memberships.map((m) => [m.tenantSlug, m.role])).toEqual([
+      ['acme', 'owner'],
+      ['globex', 'viewer'],
+    ]);
+  });
+});
+
+describe('tenant isolation over HTTP', () => {
+  it('serves a tenant to its members', async () => {
+    const res = await call('GET', '/tenants/current', { user: DEV_USERS.alice, tenant: ACME });
+    expect(res.statusCode).toBe(200);
+    expect(currentTenantSchema.parse(res.json())).toMatchObject({
+      tenant: { slug: 'acme' },
+      role: 'owner',
+    });
+  });
+
+  it('refuses a tenant the caller does not belong to', async () => {
+    const res = await call('GET', '/tenants/current', { user: DEV_USERS.bob, tenant: ACME });
+    expect(res.statusCode).toBe(403);
+    const members = await call('GET', '/tenants/current/members', {
+      user: DEV_USERS.bob,
+      tenant: ACME,
+    });
+    expect(members.statusCode).toBe(403);
+  });
+
+  it('requires a valid tenant header', async () => {
+    expect((await call('GET', '/tenants/current', { user: DEV_USERS.alice })).statusCode).toBe(400);
+    expect(
+      (await call('GET', '/tenants/current', { user: DEV_USERS.alice, tenant: 'acme' })).statusCode,
+    ).toBe(400);
+  });
+
+  it('lists members of the current tenant only', async () => {
+    const res = await call('GET', '/tenants/current/members', {
+      user: DEV_USERS.alice,
+      tenant: GLOBEX,
+    });
+    expect(res.statusCode).toBe(200);
+    const { members } = membersSchema.parse(res.json());
+    expect(members.map((m) => [m.email, m.role]).sort()).toEqual([
+      ['alice@acme.test', 'viewer'],
+      ['bob@globex.test', 'admin'],
+    ]);
+  });
+});
+
+describe('permissions and audit', () => {
+  it('lets admins read the audit log and refuses viewers', async () => {
+    const asViewer = await call('GET', '/audit-log', { user: DEV_USERS.alice, tenant: GLOBEX });
+    expect(asViewer.statusCode).toBe(403);
+
+    const asAdmin = await call('GET', '/audit-log', { user: DEV_USERS.bob, tenant: GLOBEX });
+    expect(asAdmin.statusCode).toBe(200);
+    const page = auditLogPageSchema.parse(asAdmin.json());
+    // alice's refused attempt was recorded inside Globex, where she is a member.
+    expect(page.events).toContainEqual(
+      expect.objectContaining({ action: 'access.denied', outcome: 'denied' }),
+    );
+  });
+
+  it('creates a tenant with the caller as owner and audits it atomically', async () => {
+    const created = await call('POST', '/tenants', {
+      user: DEV_USERS.bob,
+      body: { name: 'Initech Holdings' },
+    });
+    expect(created.statusCode).toBe(201);
+    const tenant = tenantSchema.parse(created.json());
+    expect(tenant.slug).toBe('initech-holdings');
+
+    const again = await call('POST', '/tenants', {
+      user: DEV_USERS.bob,
+      body: { name: 'Initech Holdings' },
+    });
+    expect(tenantSchema.parse(again.json()).slug).toMatch(/^initech-holdings-[0-9a-f]{6}$/);
+
+    const log = auditLogPageSchema.parse(
+      (await call('GET', '/audit-log', { user: DEV_USERS.bob, tenant: tenant.id })).json(),
+    );
+    expect(log.events.map((e) => e.action)).toContain('tenant.create');
+    // Nobody else can see the new tenant.
+    const outsider = await call('GET', '/tenants/current', {
+      user: DEV_USERS.alice,
+      tenant: tenant.id,
+    });
+    expect(outsider.statusCode).toBe(403);
+  });
+
+  it('validates request bodies', async () => {
+    const res = await call('POST', '/tenants', { user: DEV_USERS.bob, body: { name: 'x' } });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('paginates the audit log with a cursor', async () => {
+    const first = auditLogPageSchema.parse(
+      (await call('GET', '/audit-log?limit=1', { user: DEV_USERS.bob, tenant: GLOBEX })).json(),
+    );
+    expect(first.events).toHaveLength(1);
+    expect(first.nextCursor).not.toBeNull();
+    const second = auditLogPageSchema.parse(
+      (
+        await call('GET', `/audit-log?limit=1&cursor=${first.nextCursor ?? ''}`, {
+          user: DEV_USERS.bob,
+          tenant: GLOBEX,
+        })
+      ).json(),
+    );
+    expect(second.events[0]?.id).not.toBe(first.events[0]?.id);
+  });
+});

@@ -7,7 +7,7 @@ import { ThrottlerStorageService } from '@nestjs/throttler';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AppModule } from './app.module.js';
 import { configureApp } from './configure-app.js';
-import { type DependencyCheck } from './health/dependency-check.js';
+import { type DependencyCheck } from './modules/health/index.js';
 import { HEALTH_CHECKS, RATE_LIMIT_STORAGE } from './infra/tokens.js';
 
 const testEnv: ApiEnv = apiEnvSchema.parse({
@@ -20,6 +20,8 @@ const testEnv: ApiEnv = apiEnvSchema.parse({
   CLICKHOUSE_USER: 'finops',
   CLICKHOUSE_PASSWORD: 'pw',
   REDIS_URL: 'redis://127.0.0.1:1',
+  OIDC_ISSUER_URL: 'http://127.0.0.1:1/realms/finops',
+  OIDC_API_AUDIENCE: 'finops-api',
   RATE_LIMIT_MAX: '3',
 });
 
@@ -89,6 +91,12 @@ describe('API (HTTP)', () => {
     expect(statuses).toEqual([200, 200, 200, 429]);
     const live = await server.inject({ method: 'GET', url: '/health/live' });
     expect(live.statusCode).toBe(200);
+  });
+
+  it('rejects protected routes without a bearer token', async () => {
+    const server = await createApp();
+    const res = await server.inject({ method: 'GET', url: '/me' });
+    expect(res.statusCode).toBe(401);
   });
 
   it('never allows CORS for a foreign origin', async () => {
