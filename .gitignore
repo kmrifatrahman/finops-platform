@@ -33,3 +33,8 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Turborepo / pnpm
+.turbo/
+.pnpm-store/
+dist/

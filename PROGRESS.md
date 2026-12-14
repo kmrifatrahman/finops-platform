@@ -7,37 +7,46 @@ Current phase: **1 — Foundation**
 | # | Phase | Status |
 |---|---|---|
 | 1 | Foundation | 🟡 In progress |
-| 2 | Cloud connections & cost ingestion (FOCUS) | ⚪ Not started |
+| 2 | Cloud connections & ingestion (FOCUS) | ⚪ Not started |
 | 3 | Cost analytics & allocation | ⚪ Not started |
 | 4 | Inventory & utilisation | ⚪ Not started |
-| 5 | Recommendation engine (rules) | ⚪ Not started |
+| 5 | Recommendation engine | ⚪ Not started |
 | 6 | AI layer | ⚪ Not started |
 | 7 | Budgets, alerts & workflows | ⚪ Not started |
 | 8 | SaaS hardening & go-live | ⚪ Not started |
 
 ## Phase 1 — Foundation checklist
-- [ ] Decide IaC tool (Bicep vs Terraform) → DECISIONS.md
-- [ ] Repo scaffold (layout per CLAUDE.md), .gitignore, .editorconfig, README
-- [ ] docker compose: Postgres, ClickHouse, Redis, Service Bus emulator
-- [ ] ASP.NET Core host + module skeletons + BuildingBlocks
-- [ ] Architecture tests enforcing module boundaries
-- [ ] Tenant model: tenants table, tenant resolution middleware, Postgres RLS
-- [ ] Auth: OIDC (Entra ID), JWT validation in API, sign-in in Next.js
-- [ ] RBAC: roles Owner / Admin / FinOps Analyst / Viewer, policy-based authorisation
-- [ ] EF Core migrations (Postgres) + ClickHouse schema migrations
-- [ ] Next.js app shell: layout, auth, tenant switcher, empty dashboard
-- [ ] OpenTelemetry tracing/metrics/logs + health checks
-- [ ] GitHub Actions CI: build, test, lint, container build
-- [ ] Tenant-isolation integration test passing
 
-**Exit criteria:** `docker compose up` + `dotnet run` + `npm run dev` give a signed-in user a tenant-scoped
-empty dashboard; CI green; isolation test passes.
+### Step 1: runnable skeleton (next push)
+- [ ] pnpm + Turborepo monorepo, tsconfig/eslint/prettier shared config
+- [ ] `packages/config`: Zod-validated env loading
+- [ ] `packages/contracts`: first shared schemas
+- [ ] `apps/api`: NestJS on Fastify, `/health/live` + `/health/ready` (Postgres, ClickHouse, Redis), helmet, rate limit, pino, OpenTelemetry
+- [ ] `apps/worker`: BullMQ worker shell with a heartbeat job
+- [ ] `apps/web`: Next.js app shell (layout, empty dashboard, API status)
+- [ ] docker compose: Postgres, ClickHouse, Redis, Keycloak, Mailpit
+- [ ] GitHub Actions: lint, typecheck, test, build, CodeQL, gitleaks, Trivy; Dependabot
+
+### Step 2: tenancy & access
+- [ ] Drizzle schema: tenants, users, memberships, roles, audit_log; Postgres RLS policies
+- [ ] OIDC sign-in with Keycloak (web cookie session, API JWT validation)
+- [ ] RBAC guard (deny by default), roles Owner / Admin / FinOps Analyst / Engineer / Viewer
+- [ ] Tenant switcher in the web app
+- [ ] Audit log for writes
+- [ ] Tenant-isolation integration tests (Postgres, ClickHouse, Redis) with Testcontainers
+
+**Exit criteria:** `docker compose up` + `pnpm dev` give a signed-in user a tenant-scoped empty dashboard;
+CI green including scans; isolation tests pass.
 
 ## Next up
-- Start with the IaC decision and repo scaffold.
+- Step 1: runnable skeleton.
+
+## Open decisions
+- IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
 
 ## Blockers / needs from Rifat
-- Entra ID app registration details (tenant ID, client ID) for local auth. Placeholders are fine until then.
+- None for Step 1. Entra ID app registration only needed when moving off local Keycloak.
 
 ## Session log
-- 2026-12-14: Project restarted from scratch. CLAUDE.md, PROGRESS.md and .env.example created.
+- 2026-12-14: Project restarted from scratch. Initial CLAUDE.md, PROGRESS.md, .env.example pushed.
+- 2026-12-14: Master prompt rewritten. Stack moved from .NET + Azure Service Bus to TypeScript (Next.js, NestJS/Fastify) + BullMQ on Redis for speed and simplicity; full feature scope written out; performance budget and security-by-default sections added.
