@@ -13,6 +13,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@finops/auth": "workspace:*",
     "@finops/config": "workspace:*",
     "@finops/contracts": "workspace:*",
     "@radix-ui/react-slot": "1.5.3",

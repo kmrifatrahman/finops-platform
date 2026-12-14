@@ -321,6 +321,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@finops/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@finops/config':
         specifier: workspace:*
         version: link:../../packages/config

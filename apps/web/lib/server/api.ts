@@ -14,7 +14,7 @@ export class ApiError extends Error {
 }
 
 interface ApiRequest {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'DELETE';
   body?: unknown;
   tenantId?: string | null;
 }
@@ -48,5 +48,6 @@ export async function apiCall<S extends z.ZodType>(
     }
     throw new ApiError(res.status, message);
   }
+  if (res.status === 204) return schema.parse(undefined);
   return schema.parse(await res.json());
 }
