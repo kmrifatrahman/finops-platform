@@ -36,7 +36,11 @@ export default defineConfig(
   {
     // NestJS relies on emitDecoratorMetadata: constructor parameter types must stay value imports.
     files: ['apps/api/**/*.ts'],
-    rules: { '@typescript-eslint/consistent-type-imports': 'off' },
+    rules: {
+      '@typescript-eslint/consistent-type-imports': 'off',
+      // Nest types its option bags as classes but expects plain object literals.
+      '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
+    },
   },
   {
     files: ['apps/web/**/*.{ts,tsx}'],

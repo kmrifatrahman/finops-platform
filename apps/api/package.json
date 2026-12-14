@@ -1,0 +1,42 @@
+{
+  "name": "@finops/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "node --watch --import @swc-node/register/esm-register --import ./src/otel.ts src/main.ts",
+    "start": "node --import ./dist/otel.js dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@clickhouse/client": "1.26.0",
+    "@fastify/helmet": "13.2.1",
+    "@finops/config": "workspace:*",
+    "@finops/contracts": "workspace:*",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-fastify": "12.6.3",
+    "@nestjs/throttler": "6.8.0",
+    "@opentelemetry/auto-instrumentations-node": "0.84.1",
+    "@opentelemetry/sdk-node": "0.302.0",
+    "fastify": "5.12.8",
+    "import-in-the-middle": "3.7.2",
+    "ioredis": "6.1.1",
+    "nestjs-pino": "5.3.2",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "pino-http": "11.0.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "12.6.3",
+    "@swc-node/register": "1.12.1",
+    "@swc/core": "1.16.30",
+    "@types/pg": "8.23.1",
+    "unplugin-swc": "2.0.0"
+  }
+}
