@@ -69,6 +69,9 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
       KC_HEALTH_ENABLED: 'true'
       KC_HTTP_PORT: '8080'
+      # Substituted into finops-realm.json on import (local dev only).
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
+      KC_DEV_USER_PASSWORD: ${KC_DEV_USER_PASSWORD:?set KC_DEV_USER_PASSWORD in .env}
     ports: ['127.0.0.1:8080:8080']
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
