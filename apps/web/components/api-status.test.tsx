@@ -54,6 +54,13 @@ describe('ApiStatusBadge', () => {
     expect(await screen.findByText('API unreachable')).toBeInTheDocument();
   });
 
+  it('says rate limited, not unreachable, on 429', async () => {
+    mockFetch(429, { statusCode: 429, message: 'ThrottlerException: Too Many Requests' });
+    renderWithClient(<ApiStatusBadge baseUrl={BASE} />);
+    expect(await screen.findByText('Rate limited')).toBeInTheDocument();
+    expect(screen.queryByText('API unreachable')).not.toBeInTheDocument();
+  });
+
   it('treats a body that breaks the contract as an error', async () => {
     mockFetch(200, { status: 'ready' });
     renderWithClient(<ApiStatusBadge baseUrl={BASE} />);

@@ -14,9 +14,18 @@ const DEPENDENCY_LABELS: Record<DependencyName, string> = {
   redis: 'Redis',
 };
 
+/** The API answered 429: it is up, but this client is over its rate limit. */
+export class RateLimitedError extends Error {
+  constructor() {
+    super('Rate limited');
+    this.name = 'RateLimitedError';
+  }
+}
+
 /** Calls GET /health/ready. 503 still carries a valid body describing what is down. */
 export async function fetchReadiness(baseUrl: string, signal?: AbortSignal): Promise<Readiness> {
   const res = await fetch(`${baseUrl}/health/ready`, { signal, cache: 'no-store' });
+  if (res.status === 429) throw new RateLimitedError();
   if (res.status !== 200 && res.status !== 503) {
     throw new Error(`Unexpected status ${res.status}`);
   }
@@ -40,7 +49,7 @@ function downDependencies(readiness: Readiness): string[] {
 
 /** Compact API status for the header. */
 export function ApiStatusBadge({ baseUrl }: { baseUrl?: string }) {
-  const { data, isPending, isError } = useReadiness(baseUrl);
+  const { data, isPending, isError, error } = useReadiness(baseUrl);
 
   let badge;
   if (isPending) {
@@ -48,6 +57,13 @@ export function ApiStatusBadge({ baseUrl }: { baseUrl?: string }) {
       <Badge variant="secondary">
         <LoaderCircle className="animate-spin" aria-hidden />
         Checking API…
+      </Badge>
+    );
+  } else if (error instanceof RateLimitedError) {
+    badge = (
+      <Badge variant="warning" title="Too many requests from this client; retrying shortly">
+        <CircleAlert aria-hidden />
+        Rate limited
       </Badge>
     );
   } else if (isError) {
@@ -82,9 +98,16 @@ export function ApiStatusBadge({ baseUrl }: { baseUrl?: string }) {
 
 /** Per-dependency breakdown for the dashboard. */
 export function ApiStatusDetails({ baseUrl }: { baseUrl?: string }) {
-  const { data, isPending, isError } = useReadiness(baseUrl);
+  const { data, isPending, isError, error } = useReadiness(baseUrl);
 
   if (isPending) return <p className="text-muted-foreground text-sm">Checking services…</p>;
+  if (error instanceof RateLimitedError) {
+    return (
+      <p className="text-sm text-amber-700">
+        The API is rate limiting this client. Status will refresh shortly.
+      </p>
+    );
+  }
   if (isError) {
     return (
       <p className="text-destructive text-sm">

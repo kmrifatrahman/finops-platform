@@ -29,6 +29,18 @@ export const apiEnvSchema = baseEnvSchema.extend({
   RATE_LIMIT_TENANT_MAX: z.coerce.number().int().positive().default(3000),
 });
 
+/** Server-side settings of the Next.js app (never exposed to the browser). */
+export const webEnvSchema = baseEnvSchema.extend({
+  WEB_URL: z.url(),
+  API_URL: z.url(),
+  REDIS_URL: z.url(),
+  OIDC_ISSUER_URL: z.url(),
+  OIDC_CLIENT_ID: z.string().min(1),
+  OIDC_CLIENT_SECRET: z.string().min(1),
+  /** Encrypts sessions at rest in Redis; at least 32 characters of randomness. */
+  SESSION_SECRET: z.string().min(32),
+});
+
 export const workerEnvSchema = baseEnvSchema.extend({
   REDIS_URL: z.url(),
   WORKER_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).default(30_000),
@@ -42,6 +54,7 @@ export const dbAdminEnvSchema = baseEnvSchema.extend({
 
 export type BaseEnv = z.infer<typeof baseEnvSchema>;
 export type ApiEnv = z.infer<typeof apiEnvSchema>;
+export type WebEnv = z.infer<typeof webEnvSchema>;
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;
 export type DbAdminEnv = z.infer<typeof dbAdminEnvSchema>;
 

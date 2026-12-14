@@ -38,4 +38,12 @@ describe('buildCsp', () => {
     expect(csp).toContain('ws:');
     expect(csp).not.toContain('upgrade-insecure-requests');
   });
+
+  it('lets forms reach the identity provider only when configured', () => {
+    const base = { nonce: 'n', apiOrigin: 'http://api.test', isDev: false, secure: false };
+    expect(buildCsp(base)).toContain("form-action 'self';");
+    expect(buildCsp({ ...base, identityOrigin: 'https://login.example.com' })).toContain(
+      "form-action 'self' https://login.example.com;",
+    );
+  });
 });

@@ -2,11 +2,14 @@
 export function buildCsp({
   nonce,
   apiOrigin,
+  identityOrigin,
   isDev,
   secure,
 }: {
   nonce: string;
   apiOrigin: string;
+  /** The OIDC provider: sign-out posts here, then redirects to its logout page. */
+  identityOrigin?: string;
   isDev: boolean;
   /** Page served over HTTPS: upgrade any http:// subresource requests. */
   secure: boolean;
@@ -22,7 +25,7 @@ export function buildCsp({
     `connect-src 'self' ${apiOrigin}${isDev ? ' ws:' : ''}`,
     `object-src 'none'`,
     `base-uri 'self'`,
-    `form-action 'self'`,
+    `form-action 'self'${identityOrigin ? ` ${identityOrigin}` : ''}`,
     `frame-ancestors 'none'`,
     ...(secure ? ['upgrade-insecure-requests'] : []),
   ];

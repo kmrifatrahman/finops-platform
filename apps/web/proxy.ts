@@ -7,6 +7,9 @@ export function proxy(request: NextRequest): NextResponse {
   const csp = buildCsp({
     nonce,
     apiOrigin: new URL(apiBaseUrl()).origin,
+    ...(process.env.OIDC_ISSUER_URL
+      ? { identityOrigin: new URL(process.env.OIDC_ISSUER_URL).origin }
+      : {}),
     isDev: process.env.NODE_ENV === 'development',
     secure: request.nextUrl.protocol === 'https:',
   });
