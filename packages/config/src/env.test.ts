@@ -9,6 +9,8 @@ const validApiEnv = {
   CLICKHOUSE_USER: 'finops',
   CLICKHOUSE_PASSWORD: 'secret',
   REDIS_URL: 'redis://:secret@localhost:6379',
+  OIDC_ISSUER_URL: 'http://localhost:8080/realms/finops',
+  OIDC_API_AUDIENCE: 'finops-api',
 };
 
 describe('loadEnv', () => {

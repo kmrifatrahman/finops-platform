@@ -1,27 +1,57 @@
 {
   "$schema": "https://turborepo.com/schema.json",
-  "globalDependencies": ["packages/config/tsconfig.base.json", "packages/config/eslint.config.mjs"],
-  "globalEnv": ["NODE_ENV"],
+  "globalDependencies": [
+    "packages/config/tsconfig.base.json",
+    "packages/config/eslint.config.mjs"
+  ],
+  "globalEnv": [
+    "NODE_ENV"
+  ],
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
-      "env": ["NEXT_PUBLIC_*"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+      "dependsOn": [
+        "^build"
+      ],
+      "env": [
+        "NEXT_PUBLIC_*"
+      ],
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        "!.next/cache/**"
+      ]
     },
     "typecheck": {
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "^build"
+      ]
     },
     "lint": {
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "^build"
+      ]
     },
     "test": {
-      "dependsOn": ["^build"],
-      "outputs": ["coverage/**"]
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "coverage/**"
+      ]
     },
     "dev": {
-      "dependsOn": ["^build"],
+      "dependsOn": [
+        "^build"
+      ],
       "cache": false,
       "persistent": true
+    },
+    "test:integration": {
+      "dependsOn": [
+        "^build",
+        "build"
+      ],
+      "cache": false
     }
   }
 }

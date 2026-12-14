@@ -22,6 +22,8 @@ export const apiEnvSchema = baseEnvSchema.extend({
   CLICKHOUSE_USER: z.string().min(1),
   CLICKHOUSE_PASSWORD: z.string().min(1),
   REDIS_URL: z.url(),
+  OIDC_ISSUER_URL: z.url(),
+  OIDC_API_AUDIENCE: z.string().min(1),
   RATE_LIMIT_TTL_SECONDS: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
 });
@@ -31,9 +33,16 @@ export const workerEnvSchema = baseEnvSchema.extend({
   WORKER_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).default(30_000),
 });
 
+/** Migrations and seeding run as the database owner (DATABASE_URL), never as the app role. */
+export const dbAdminEnvSchema = baseEnvSchema.extend({
+  DATABASE_URL: z.url(),
+  OIDC_ISSUER_URL: z.url(),
+});
+
 export type BaseEnv = z.infer<typeof baseEnvSchema>;
 export type ApiEnv = z.infer<typeof apiEnvSchema>;
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;
+export type DbAdminEnv = z.infer<typeof dbAdminEnvSchema>;
 
 /** Thrown when the environment does not match the schema. Lists keys and reasons, never values. */
 export class EnvValidationError extends Error {

@@ -15,7 +15,10 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "infra:up": "docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait",
-    "infra:down": "docker compose --env-file .env -f deploy/docker-compose.yml down"
+    "infra:down": "docker compose --env-file .env -f deploy/docker-compose.yml down",
+    "test:integration": "turbo run test:integration --concurrency=1",
+    "db:migrate": "pnpm --filter @finops/db build && pnpm --filter @finops/db db:migrate",
+    "db:seed": "pnpm --filter @finops/db db:seed"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
