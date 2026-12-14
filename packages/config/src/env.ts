@@ -27,6 +27,11 @@ export const apiEnvSchema = baseEnvSchema.extend({
   RATE_LIMIT_TTL_SECONDS: z.coerce.number().int().positive().default(60),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_TENANT_MAX: z.coerce.number().int().positive().default(3000),
+  // Platform identities customers grant read-only access to. Unset in local dev (templates then
+  // show placeholders); set per environment at go-live (ADR-017).
+  AWS_PLATFORM_ROLE_ARN: optionalString,
+  AZURE_PLATFORM_CLIENT_ID: optionalString,
+  GCP_PLATFORM_SERVICE_ACCOUNT: optionalString,
 });
 
 /** Server-side settings of the Next.js app (never exposed to the browser). */

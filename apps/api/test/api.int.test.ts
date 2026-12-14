@@ -3,6 +3,9 @@ import { createAccessTokenVerifier } from '@finops/auth';
 import { apiEnvSchema } from '@finops/config';
 import {
   auditLogPageSchema,
+  connectionListSchema,
+  connectionSchema,
+  onboardingSchema,
   currentTenantSchema,
   meSchema,
   membersSchema,
@@ -40,7 +43,7 @@ const tokenFor = (user: (typeof DEV_USERS)[keyof typeof DEV_USERS]) =>
     .sign(signingKey);
 
 async function call(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   url: string,
   opts: { user?: (typeof DEV_USERS)[keyof typeof DEV_USERS]; tenant?: string; body?: unknown } = {},
 ) {
@@ -233,5 +236,114 @@ describe('permissions and audit', () => {
       ).json(),
     );
     expect(second.events[0]?.id).not.toBe(first.events[0]?.id);
+  });
+});
+
+describe('cloud connections', () => {
+  const awsInput = (name: string) => ({
+    provider: 'aws',
+    name,
+    config: { accountId: '123456789012', exportBucket: 'acme-cost-exports' },
+  });
+
+  it('lets an owner add a connection and see its read-only onboarding', async () => {
+    const created = await call('POST', '/connections', {
+      user: DEV_USERS.alice,
+      tenant: ACME,
+      body: awsInput('AWS production'),
+    });
+    expect(created.statusCode).toBe(201);
+    const connection = connectionSchema.parse(created.json());
+    expect(connection.status).toBe('pending');
+    expect(connection.externalId).toMatch(/^[0-9a-f]{48}$/);
+
+    const onboarding = onboardingSchema.parse(
+      (
+        await call('GET', `/connections/${connection.id}/onboarding`, {
+          user: DEV_USERS.alice,
+          tenant: ACME,
+        })
+      ).json(),
+    );
+    expect(onboarding.warning).toMatch(/placeholders/); // no platform identity in tests
+    expect(onboarding.artifacts[0]?.content).toContain(connection.externalId ?? 'missing');
+
+    const duplicate = await call('POST', '/connections', {
+      user: DEV_USERS.alice,
+      tenant: ACME,
+      body: awsInput('AWS production'),
+    });
+    expect(duplicate.statusCode).toBe(409);
+  });
+
+  it('keeps connections inside their tenant', async () => {
+    const acme = connectionListSchema.parse(
+      (await call('GET', '/connections', { user: DEV_USERS.alice, tenant: ACME })).json(),
+    );
+    const id = acme.connections[0]?.id ?? '';
+    expect(id).not.toBe('');
+    // bob is not in Acme
+    expect(
+      (await call('GET', '/connections', { user: DEV_USERS.bob, tenant: ACME })).statusCode,
+    ).toBe(403);
+    // in his own tenant, Acme's connection id simply does not exist
+    const cross = await call('GET', `/connections/${id}`, { user: DEV_USERS.bob, tenant: GLOBEX });
+    expect(cross.statusCode).toBe(404);
+    const crossDelete = await call('DELETE', `/connections/${id}`, {
+      user: DEV_USERS.bob,
+      tenant: GLOBEX,
+    });
+    expect(crossDelete.statusCode).toBe(404);
+  });
+
+  it('lets viewers read but not manage', async () => {
+    const created = await call('POST', '/connections', {
+      user: DEV_USERS.bob,
+      tenant: GLOBEX,
+      body: {
+        provider: 'gcp',
+        name: 'Globex GCP',
+        config: {
+          billingAccountId: '01ABCD-23EF45-6789AB',
+          projectId: 'globex-billing',
+          dataset: 'billing_export',
+          table: 'gcp_billing_export_resource_v1_01ABCD_23EF45_6789AB',
+        },
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id } = connectionSchema.parse(created.json());
+
+    const asViewer = { user: DEV_USERS.alice, tenant: GLOBEX };
+    expect((await call('GET', '/connections', asViewer)).statusCode).toBe(200);
+    expect(
+      (await call('POST', '/connections', { ...asViewer, body: awsInput('nope') })).statusCode,
+    ).toBe(403);
+    expect((await call('DELETE', `/connections/${id}`, asViewer)).statusCode).toBe(403);
+
+    const deleted = await call('DELETE', `/connections/${id}`, {
+      user: DEV_USERS.bob,
+      tenant: GLOBEX,
+    });
+    expect(deleted.statusCode).toBe(204);
+    const log = auditLogPageSchema.parse(
+      (await call('GET', '/audit-log', { user: DEV_USERS.bob, tenant: GLOBEX })).json(),
+    );
+    const actions = log.events.map((e) => e.action);
+    expect(actions).toContain('connection.create');
+    expect(actions).toContain('connection.delete');
+  });
+
+  it('rejects invalid configs and ids', async () => {
+    const bad = await call('POST', '/connections', {
+      user: DEV_USERS.alice,
+      tenant: ACME,
+      body: { provider: 'aws', name: 'bad', config: { accountId: '12', exportBucket: 'x;y' } },
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(
+      (await call('GET', '/connections/not-a-uuid', { user: DEV_USERS.alice, tenant: ACME }))
+        .statusCode,
+    ).toBe(400);
   });
 });

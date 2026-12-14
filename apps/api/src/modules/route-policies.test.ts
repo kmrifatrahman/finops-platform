@@ -4,12 +4,19 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { describe, expect, it } from 'vitest';
 import { AUDIT_KEY, PERMISSION_KEY, PUBLIC_KEY, USER_SCOPED_KEY } from '../common/index.js';
 import { AuditController } from './audit/audit.controller.js';
+import { ConnectionsController } from './connections/connections.controller.js';
 import { HealthController } from './health/health.controller.js';
 import { MeController } from './identity/me.controller.js';
 import { TenantsController } from './tenancy/tenants.controller.js';
 
 // Add every controller here. The test fails if a route is missing a policy or an audit marker.
-const CONTROLLERS: Type[] = [HealthController, MeController, TenantsController, AuditController];
+const CONTROLLERS: Type[] = [
+  HealthController,
+  MeController,
+  TenantsController,
+  AuditController,
+  ConnectionsController,
+];
 
 const routes = CONTROLLERS.flatMap((controller) =>
   Object.getOwnPropertyNames(controller.prototype)

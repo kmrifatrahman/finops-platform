@@ -17,6 +17,7 @@
     "@fastify/helmet": "13.2.1",
     "@finops/auth": "workspace:*",
     "@finops/config": "workspace:*",
+    "@finops/connectors": "workspace:*",
     "@finops/contracts": "workspace:*",
     "@finops/db": "workspace:*",
     "@nestjs/common": "12.6.3",

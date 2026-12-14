@@ -239,6 +239,9 @@ importers:
       '@finops/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@finops/connectors':
+        specifier: workspace:*
+        version: link:../../packages/connectors
       '@finops/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
