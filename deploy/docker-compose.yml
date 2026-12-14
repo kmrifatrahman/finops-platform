@@ -22,7 +22,7 @@ services:
       retries: 20
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8.64.6-alpine
+    image: clickhouse/clickhouse-server:26.11.17.11-alpine
     environment:
       CLICKHOUSE_DB: finops
       CLICKHOUSE_USER: finops
