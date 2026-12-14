@@ -74,9 +74,11 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
 
 ## Open decisions
 - IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
+- Self sign-up and password security in local Keycloak (ADR-019 "proposed" list): waiting for Rifat's OK.
+- Tenancy: shared databases recorded as ADR-018; revisit only if a customer or regulation requires a dedicated database.
 
 ## Blockers / needs from Rifat
-- OK to push the Phase 2 Step 1 commits.
+- OK to push 6 local commits (Phase 2 Step 1, sign-in fix, docs).
 - Product name: the web shell says **"CloudOpt"** (from the folder name); README/repo say "FinOps Platform". Which one? Entra ID app registration only needed when moving off local Keycloak.
 
 ## Known issues / notes
@@ -90,8 +92,11 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
   container: `docker compose --env-file .env -f deploy/docker-compose.yml up -d --force-recreate keycloak`.
 - CI e2e does not upload Playwright traces yet (needs a SHA-pinned `actions/upload-artifact`); it prints server logs on failure.
 - Invitations, member management and API keys are not built yet (Phase 1 scope was sign-in, RBAC, switcher, audit).
+- After pulling schema changes, run `pnpm db:migrate`. Don't run `pnpm build` while `pnpm dev` is running (the API restarts in a loop).
+- Self sign-up is off in local Keycloak (`registrationAllowed: false`); only the seeded users can sign in.
 
 ## Session log
+- 2026-12-14: Explained cloud access (identifiers only, customer-run read-only templates, short-lived tokens), tenancy, Keycloak and ClickHouse; wrote `docs/architecture.md`, ADR-018 (shared databases) and ADR-019 (identity rules); added guardrails to CLAUDE.md. Fixed slow first sign-in failing as "expired".
 - 2026-12-14: Project restarted from scratch. Initial CLAUDE.md, PROGRESS.md, .env.example pushed.
 - 2026-12-14: Master prompt rewritten. Stack moved from .NET + Azure Service Bus to TypeScript (Next.js, NestJS/Fastify) + BullMQ on Redis for speed and simplicity; full feature scope written out; performance budget and security-by-default sections added.
 - 2026-12-14: Pushed Phase 1 (19 commits); CI and Security green on GitHub. Phase 2 started in dev mode (ADR-017). Step 1 (cloud connections: RLS table, read-only onboarding templates, API, web pages) built and verified locally.

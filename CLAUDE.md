@@ -2,7 +2,7 @@
 
 You are the lead engineer on this repository. This file is the single source of truth for what we build,
 how we build it, and the rules you follow. Read it fully at the start of every session, then read
-PROGRESS.md and DECISIONS.md before doing anything.
+PROGRESS.md and DECISIONS.md before doing anything. `docs/architecture.md` explains how the system works in plain language.
 
 ---
 
@@ -153,6 +153,7 @@ Enforce with lint rules (eslint boundaries / dependency-cruiser) in CI.
 - API p95: **< 200 ms** for CRUD endpoints, **< 800 ms** for cost-explorer queries on 13 months of data for a mid-size tenant.
 - Web: Largest Contentful Paint **< 2 s** on dashboard pages; use Server Components and streaming.
 - How we get there:
+  - Billing line items and metrics live in ClickHouse, never in Postgres (Postgres is for app data).
   - All heavy aggregation in ClickHouse, using **materialised views / daily rollups** per tenant, provider, service, account and tag.
   - **Redis cache** for dashboard queries keyed by tenant + query hash, invalidated after each ingestion run.
   - Long work (ingestion, recommendation runs, report generation, AI analysis) always runs in **BullMQ workers**, never in a request.
@@ -165,11 +166,18 @@ Enforce with lint rules (eslint boundaries / dependency-cruiser) in CI.
 
 - **Customer clouds: read-only access only.** Generated onboarding templates grant read-only/billing-reader roles. The platform never
   changes customer resources; recommendations give instructions and snippets the customer runs.
+- **Connections hold identifiers only.** Never add a field, column or setting for a customer's password, access key, client
+  secret or key file. Access is granted by the customer's own read-only template and used through short-lived tokens kept in
+  memory (AWS role + per-connection external ID, Azure and GCP workload identity federation).
 - **No stored long-lived customer secrets where avoidable**: AWS role assumption with external ID, Azure and GCP workload identity
   federation. Where a secret is unavoidable, store it in Key Vault (envelope-encrypted), never in Postgres in plain text.
 - **Tenant isolation in depth**: tenant ID on every row; Postgres **RLS** enforced via a per-request session setting; ClickHouse queries
   always go through a query builder that injects the tenant filter; Redis keys namespaced by tenant; integration test proving
-  tenant A cannot read tenant B's data, in every store.
+  tenant A cannot read tenant B's data, in every store. Shared databases with `tenant_id` on every row (ADR-018); a separate
+  database per tenant only through a new ADR.
+- **Identity**: user IDs are UUIDs linked to the IdP's issuer + subject, never the email; trust an email only when the IdP marks
+  it verified. Passwords, reset, email verification, lockout and MFA belong to the IdP (configured to ASVS L2), never to our code.
+  Our pending-login lifetime must not be shorter than the IdP's login-page lifespan (ADR-019).
 - **AuthN/AuthZ**: OIDC only (no custom password storage); httpOnly, Secure, SameSite cookies; CSRF protection for cookie-authenticated
   mutations; RBAC guard on every endpoint (deny by default); API keys hashed (argon2) with scopes and expiry.
 - **Input/output**: Zod validation on every request and job payload; parameterised queries only; output encoding by React; strict CSP,
@@ -213,7 +221,13 @@ Each phase ends with its exit criteria met, CI green, and PROGRESS.md updated. D
 - **Quality gates**: TypeScript strict, ESLint + Prettier, no `any` without a comment explaining why. Every module has unit tests; data
   access and tenancy have integration tests. CI must be green before a phase is marked done.
 - **Simplicity**: prefer the boring option; add a new service or dependency only with an ADR in DECISIONS.md.
+- **Bugs**: every bug, especially one Rifat reports, gets a test that reproduces it (unit, plus Playwright when users can see it),
+  and the fix is checked in the running app before it is called fixed.
 - **Tracking**: after each piece of work update PROGRESS.md (done / next / blockers) and record significant choices as ADRs in DECISIONS.md.
+  Keep `docs/architecture.md` in sync when a design choice changes.
+- **Local dev**: after pulling schema changes run `pnpm db:migrate`; don't run `pnpm build` while `pnpm dev` is running (the
+  watchers clash and the API restarts in a loop); after a scripted text replacement, re-read the file, because Prettier may have
+  reflowed the line so the replacement silently missed.
 - **Docs vault**: if `E:\Obsidian docs` is reachable, follow the guardrails in its `00 Home` note and log each session there
   (Home work log + topics table, project Open Items + Session Log).
 - Small commits with conventional commit messages. Ask before pushing.

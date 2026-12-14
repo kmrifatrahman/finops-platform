@@ -1,0 +1,71 @@
+# How CloudOpt works
+
+Plain-language overview of the main design choices. Details and reasons are in `DECISIONS.md` (ADR numbers below);
+scope and rules are in `CLAUDE.md`.
+
+## 1. Tenancy: one shared database, isolated per organisation (ADR-012, ADR-015, ADR-018)
+
+- A **tenant** is an organisation (a customer company). A user can belong to several organisations with a different role in
+  each (consultancy use case) and switches between them in the header.
+- All customers share one Postgres database and one ClickHouse database. **Every row carries `tenant_id`.**
+- Isolation is enforced in layers:
+  - **Postgres row-level security:** the database itself hides other tenants' rows, based on the tenant and user set for each
+    request. Code that forgets a `WHERE tenant_id = …` still cannot read another tenant's data.
+  - **ClickHouse:** every query goes through a query builder that adds the tenant filter (database row policies follow in
+    Phase 2 Step 2).
+  - **Redis:** keys are prefixed with the tenant ID.
+  - Integration tests prove tenant A cannot read tenant B in every store.
+- Finding, exporting or deleting one customer's data is one filter (`tenant_id = …`); deleting an organisation cascades to its
+  rows.
+- Why shared and not one database per customer: sign-up is instant and cheap (subscriptions), migrations run once, and the admin
+  console and billing see all tenants with one query. A dedicated database can be offered later as a premium plan if a customer
+  or regulation requires physical separation; all data access goes through one per-request context, so it can be routed.
+
+## 2. Users and sign-in (ADR-013, ADR-019)
+
+- Sign-in uses **OIDC**, the standard behind "Sign in with Google". Locally the identity provider is **Keycloak** (a container
+  at `http://localhost:8080`); in production Microsoft Entra External ID or Keycloak (decided in Phase 8), plus company SSO.
+- **CloudOpt never sees or stores passwords.** The identity provider owns the login pages, password rules, reset, email
+  verification, lockout and two-factor sign-in.
+- Flow: the web app sends the user to the identity provider → the user signs in there → the provider returns a signed token →
+  the web app checks it and keeps the tokens server-side in Redis; the browser only gets an httpOnly session cookie.
+- The first sign-in creates the CloudOpt user automatically. A user without an organisation is asked to create one and becomes
+  its Owner.
+- **The user ID is a random UUID**, linked to the provider's fixed ID for that person (issuer + subject). The email is stored
+  for display, notifications and invitations, but it is not the ID: emails change, there can be several identity providers, and
+  the audit log needs an ID that never changes. An email is trusted only when the provider says it is verified.
+- Roles per organisation: Owner, Admin, FinOps Analyst, Engineer, Viewer. Every API endpoint is denied unless it declares who
+  may call it.
+
+## 3. Reaching customer clouds (ADR-017)
+
+The customer never gives CloudOpt a password, key or secret. There is no field for one anywhere.
+
+1. In CloudOpt the customer enters only **identifiers**: AWS account ID and bucket; Azure directory, subscription and storage
+   account; GCP billing account, project and dataset.
+2. CloudOpt generates a **read-only setup template**. The customer runs it in their own cloud console, signed in with their own
+   admin account. It creates the trust: "CloudOpt's identity may read billing and inventory data".
+3. CloudOpt then asks the cloud for a **short-lived token** (about an hour) each time it reads, and keeps it only in memory.
+
+| Cloud | Customer's template creates | CloudOpt signs in by |
+|---|---|---|
+| AWS | IAM role `CloudOptReadOnly` trusting CloudOpt's AWS identity, only with this connection's **external ID** | STS `AssumeRole` with role ARN + external ID → temporary keys |
+| Azure | Admin consent to CloudOpt's multi-tenant Entra app + 4 reader roles | Token for the customer's directory; the app proves itself with workload identity federation (no client secret) |
+| GCP | Reader roles for CloudOpt's service account | Workload Identity Federation → acts as that service account (no key file) |
+
+- The **external ID** is random per connection, so another customer cannot point CloudOpt at someone else's AWS role.
+- The customer revokes access by deleting the role, app consent or binding on their side.
+- Status in development: CloudOpt's own identities do not exist yet (templates show placeholders and a warning); the sign-in
+  code and health check arrive in Phase 2 Step 3. Creating real identities needs Rifat's yes per resource.
+
+## 4. Where data lives
+
+| Store | Holds | Why |
+|---|---|---|
+| **Postgres** | App data: organisations, users, roles, cloud connections, audit log; later budgets and recommendation status | Many small, safe reads and writes, with row-level security |
+| **ClickHouse** | Cost data: billing line items (FOCUS format), daily rollups, usage metrics | Totals over millions or billions of rows in well under a second (cost explorer budget: < 800 ms for 13 months) |
+| **Redis** | Web sessions, login flows, dashboard cache, rate limits, BullMQ job queues | Fast and short-lived |
+| **Local disk → Azure Blob** | Raw billing files as downloaded, for reprocessing | Restated bills can be reloaded without asking the cloud again |
+
+Billing line items never go into Postgres. Long work (ingestion, recommendation runs, reports, AI analysis) always runs in the
+worker, never inside a web request.

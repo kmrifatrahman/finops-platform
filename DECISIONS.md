@@ -128,3 +128,31 @@ billing files and convert currencies.
   protection); templates grant read-only access only, enforced by unit tests; strict input formats because values are written
   into CloudFormation, Bicep, Terraform and shell scripts. GCP ingestion reads the standard detailed usage cost export table and
   maps it to FOCUS in our SQL (AWS and Azure use their native FOCUS exports).
+
+## ADR-018 — Shared databases for all tenants; a dedicated database only as a later premium option (Accepted, 2026-12-14)
+**Context:** CloudOpt will be sold as self-service subscriptions. Rifat asked whether a separate database per customer would make
+customer data easier to trace and keep apart.
+**Decision:** Keep one shared Postgres and one shared ClickHouse with `tenant_id` on every row, isolated by Postgres RLS
+(ADR-012), the ClickHouse tenant query builder plus row policies (ADR-015) and tenant-prefixed Redis keys. One customer's data is
+found, exported or deleted with one `tenant_id` filter; deleting a tenant cascades.
+**Why:** instant, cheap sign-up; one migration run instead of N; admin console, billing and usage reports query all tenants at
+once; cost does not grow per customer. Isolation is enforced by the database and covered by integration tests.
+**Later:** if a customer contract, regulation or data-residency rule requires physical separation, offer a dedicated database
+as a premium plan. All data access goes through one per-request context (`withContext`, the analytics query builder), so it can
+be routed per tenant without changing modules. That would need its own ADR.
+
+## ADR-019 — Identity rules: UUID user IDs, the identity provider owns passwords, login flow outlives the IdP page (Accepted, 2026-12-14)
+**Decision:**
+- Users are keyed by a random UUID linked to the IdP's issuer + subject. The email is an attribute (display, notifications,
+  invitations), never the ID, because emails change, production will have several IdPs, and the append-only audit log needs a
+  stable ID. An email is trusted only when the IdP marks it verified (needed before Google/Microsoft sign-in is added).
+- Sign-in identifier is the email; Keycloak "email as username" when self sign-up is turned on.
+- Passwords, reset, verification, lockout and MFA are configured in the IdP, never implemented in CloudOpt.
+- The web app's pending-login record (PKCE verifier, state, nonce) lives **30 minutes**, matching Keycloak's login-page
+  lifespan (`accessCodeLifespanLogin`). If it is missing at the callback, the app restarts sign-in once (silent thanks to the IdP
+  session) and only then shows "sign-in attempt expired". Found because a slow first sign-in failed with a 10-minute lifetime.
+**Proposed, waiting for Rifat's OK (local Keycloak, ASVS L2):** self sign-up with email verification; reset links single-use,
+15 minutes, same response whether or not the account exists, all sessions ended after reset; passwords at least 12 characters,
+64+ allowed, no composition rules or forced expiry, not the email, last 5 not reused, common/breached-password list; temporary
+lockout after 5 failures with growing wait; TOTP two-factor for everyone, required for Owners and Admins; back-channel logout so
+the web session ends when the IdP session does.
