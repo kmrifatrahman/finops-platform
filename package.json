@@ -17,14 +17,16 @@
     "infra:up": "docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait",
     "infra:down": "docker compose --env-file .env -f deploy/docker-compose.yml down",
     "test:integration": "turbo run test:integration --concurrency=1",
-    "db:migrate": "pnpm --filter @finops/db build && pnpm --filter @finops/db db:migrate",
-    "db:seed": "pnpm --filter @finops/db db:seed",
-    "analytics:migrate": "pnpm --filter @finops/analytics build && pnpm --filter @finops/analytics migrate"
+    "db:migrate": "turbo run build --filter=@finops/db && pnpm --filter @finops/db db:migrate",
+    "db:seed": "turbo run build --filter=@finops/db && pnpm --filter @finops/db db:seed",
+    "analytics:migrate": "turbo run build --filter=@finops/analytics && pnpm --filter @finops/analytics migrate",
+    "lint:deps": "depcruise apps packages --config .dependency-cruiser.cjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@next/eslint-plugin-next": "16.5.1",
     "@types/node": "24.19.5",
+    "dependency-cruiser": "18.9.1",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.0",

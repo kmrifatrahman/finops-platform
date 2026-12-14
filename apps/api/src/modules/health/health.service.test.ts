@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type DependencyCheck } from './dependency-check.js';
+import { type DependencyCheck } from '../../infra/dependency-check.js';
 import { CHECK_TIMEOUT_MS, HealthService } from './health.service.js';
 
 const up = (name: DependencyCheck['name']): DependencyCheck => ({

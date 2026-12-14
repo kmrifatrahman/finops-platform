@@ -7,7 +7,7 @@ import {
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { errorMessage } from '../../error-message.js';
 import { HEALTH_CHECKS } from '../../infra/tokens.js';
-import { type DependencyCheck } from './dependency-check.js';
+import { type DependencyCheck } from '../../infra/dependency-check.js';
 
 export const CHECK_TIMEOUT_MS = 2_000;
 

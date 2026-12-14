@@ -7,7 +7,7 @@ import { ThrottlerStorageService } from '@nestjs/throttler';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AppModule } from './app.module.js';
 import { configureApp } from './configure-app.js';
-import { type DependencyCheck } from './modules/health/index.js';
+import { type DependencyCheck } from './infra/dependency-check.js';
 import { HEALTH_CHECKS, RATE_LIMIT_STORAGE } from './infra/tokens.js';
 
 const testEnv: ApiEnv = apiEnvSchema.parse({

@@ -14,7 +14,7 @@ import {
 import { Redis } from 'ioredis';
 import pg from 'pg';
 import { errorMessage } from '../error-message.js';
-import { type DependencyCheck } from '../modules/health/dependency-check.js';
+import { type DependencyCheck } from './dependency-check.js';
 import { RedisThrottlerStorage } from './redis-throttler.storage.js';
 import {
   ACCESS_TOKEN_VERIFIER,

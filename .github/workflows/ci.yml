@@ -32,8 +32,72 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint
+      - name: Module boundaries
+        run: pnpm lint:deps
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
       - name: Dependency audit (high and critical)
         run: pnpm audit --audit-level high
+
+  integration:
+    name: Integration tests (Testcontainers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (version from packageManager)
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      # Real Postgres (RLS), ClickHouse and Redis in throwaway containers: tenant isolation in every store.
+      - run: pnpm test:integration
+
+  e2e:
+    name: End-to-end (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (version from packageManager)
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - name: Throwaway .env with random secrets
+        run: node scripts/create-dev-env.mjs
+      - run: pnpm infra:up
+      - run: pnpm db:migrate && pnpm db:seed && pnpm analytics:migrate
+      - run: pnpm build
+      - name: Start API and web
+        run: |
+          pnpm --filter @finops/api start > api.log 2>&1 &
+          pnpm --filter @finops/web start > web.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:4000/health/ready > /dev/null &&
+              curl -sf http://localhost:3000/signed-out > /dev/null && exit 0
+            sleep 2
+          done
+          cat api.log web.log
+          exit 1
+      - run: pnpm --filter @finops/web exec playwright install --with-deps chromium
+      - name: Playwright
+        run: pnpm --filter @finops/web test:e2e
+        env:
+          PLAYWRIGHT_CHANNEL: chromium
+      - name: Server logs on failure
+        if: failure()
+        run: tail -n 200 api.log web.log
