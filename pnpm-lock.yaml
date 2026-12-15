@@ -233,6 +233,9 @@ importers:
       '@fastify/helmet':
         specifier: 13.2.1
         version: 13.2.1
+      '@finops/analytics':
+        specifier: workspace:*
+        version: link:../../packages/analytics
       '@finops/auth':
         specifier: workspace:*
         version: link:../../packages/auth

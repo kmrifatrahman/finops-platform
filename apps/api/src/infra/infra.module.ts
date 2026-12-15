@@ -1,7 +1,8 @@
 import { createClient, type ClickHouseClient } from '@clickhouse/client';
+import { clickHouseLogger } from '@finops/analytics';
 import { createAccessTokenVerifier } from '@finops/auth';
 import { createDb } from '@finops/db';
-import { type ApiEnv } from '@finops/config';
+import { type ApiEnv, throttledErrorLog, type ThrottledFields } from '@finops/config';
 import {
   type DynamicModule,
   Global,
@@ -26,6 +27,10 @@ import {
   RATE_LIMIT_STORAGE,
   REDIS,
 } from './tokens.js';
+
+/** "ECONNREFUSED (12 more since last logged)": one line per repeating error (ADR-020). */
+const describe = ({ err, suppressed }: ThrottledFields) =>
+  suppressed ? `${err} (${String(suppressed)} more since last logged)` : err;
 
 /** Closes infrastructure clients when the app shuts down. */
 @Injectable()
@@ -90,6 +95,13 @@ export class InfraModule {
               password: env.CLICKHOUSE_READER_PASSWORD,
               database: env.CLICKHOUSE_DB,
               request_timeout: 5_000,
+              log: {
+                LoggerClass: clickHouseLogger({
+                  warn: (fields, msg) => {
+                    logger.warn(`${msg}: ${describe(fields)}`);
+                  },
+                }),
+              },
             }),
         },
         {
@@ -100,9 +112,12 @@ export class InfraModule {
               connectTimeout: 2_000,
               maxRetriesPerRequest: 1,
             });
-            redis.on('error', (error: Error) => {
-              logger.warn(`Redis error: ${errorMessage(error)}`);
-            });
+            redis.on(
+              'error',
+              throttledErrorLog((fields) => {
+                logger.warn(`Redis error: ${describe(fields)}`);
+              }),
+            );
             return redis;
           },
         },

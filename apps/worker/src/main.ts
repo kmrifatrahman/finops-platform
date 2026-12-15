@@ -1,4 +1,4 @@
-import { loadEnv, workerEnvSchema } from '@finops/config';
+import { loadEnv, throttledErrorLog, workerEnvSchema } from '@finops/config';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { pino } from 'pino';
@@ -12,14 +12,20 @@ const logger = pino({ level: env.LOG_LEVEL, base: { service: 'finops-worker' } }
 
 // BullMQ workers need maxRetriesPerRequest: null so blocking commands wait out reconnects.
 const connection = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
-connection.on('error', (error: Error) => {
-  logger.warn({ err: errorMessage(error) }, 'redis error');
-});
+connection.on(
+  'error',
+  throttledErrorLog((f) => {
+    logger.warn(f, 'redis error');
+  }),
+);
 
 const queue = new Queue(SYSTEM_QUEUE, { connection });
-queue.on('error', (error) => {
-  logger.error({ err: errorMessage(error) }, 'queue error');
-});
+queue.on(
+  'error',
+  throttledErrorLog((f) => {
+    logger.error(f, 'queue error');
+  }),
+);
 
 const worker = new Worker(
   SYSTEM_QUEUE,
@@ -40,9 +46,12 @@ const worker = new Worker(
 worker.on('failed', (job, error) => {
   logger.error({ jobId: job?.id, jobName: job?.name, err: errorMessage(error) }, 'job failed');
 });
-worker.on('error', (error) => {
-  logger.error({ err: errorMessage(error) }, 'worker error');
-});
+worker.on(
+  'error',
+  throttledErrorLog((f) => {
+    logger.error(f, 'worker error');
+  }),
+);
 
 const stopIngestion = await startIngestion(env, connection, logger);
 

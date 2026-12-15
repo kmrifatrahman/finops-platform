@@ -1,4 +1,4 @@
-import { type ApiEnv } from '@finops/config';
+import { type ApiEnv, throttledErrorLog } from '@finops/config';
 import {
   INGESTION_QUEUE,
   SYNC_CONNECTION_JOB,
@@ -6,7 +6,7 @@ import {
   SYNC_JOB_BACKOFF_MS,
   type SyncConnectionJob,
 } from '@finops/contracts';
-import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { API_ENV } from '../../infra/tokens.js';
@@ -25,6 +25,14 @@ export class SyncQueue implements OnApplicationShutdown {
       connectTimeout: 2_000,
     });
     this.queue = new Queue(INGESTION_QUEUE, { connection: this.connection });
+    // Without listeners ioredis prints a stack trace per reconnect attempt while Redis is down.
+    const log = throttledErrorLog(({ err, suppressed }) => {
+      new Logger(SyncQueue.name).warn(
+        `Job queue unavailable: ${err}${suppressed ? ` (${String(suppressed)} more)` : ''}`,
+      );
+    });
+    this.connection.on('error', log);
+    this.queue.on('error', log);
   }
 
   async enqueue(job: SyncConnectionJob): Promise<void> {

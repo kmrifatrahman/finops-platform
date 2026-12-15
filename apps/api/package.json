@@ -15,6 +15,7 @@
   "dependencies": {
     "@clickhouse/client": "1.26.0",
     "@fastify/helmet": "13.2.1",
+    "@finops/analytics": "workspace:*",
     "@finops/auth": "workspace:*",
     "@finops/config": "workspace:*",
     "@finops/connectors": "workspace:*",
