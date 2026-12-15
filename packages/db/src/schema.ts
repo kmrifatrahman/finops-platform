@@ -180,3 +180,24 @@ export const ingestionRuns = pgTable(
       .where(sql`status in ('queued', 'running')`),
   ],
 );
+
+/**
+ * Deleted connections whose analytics data (ClickHouse rows, raw files) the worker still has to
+ * remove. Filled by a database trigger when a connection row is deleted (also when its tenant is
+ * deleted), so the worker only ever purges on positive evidence of deletion (ADR-020). No foreign
+ * keys: the connection and possibly the tenant are gone.
+ */
+export const connectionPurges = pgTable(
+  'connection_purges',
+  {
+    connectionId: uuid('connection_id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull().defaultNow(),
+    purgedAt: timestamp('purged_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('connection_purges_pending_idx')
+      .on(t.deletedAt)
+      .where(sql`purged_at is null`),
+  ],
+);

@@ -7,6 +7,7 @@ import {
   type LoadSlice,
   loadBillingFile,
   loadEcbRates,
+  purgeConnectionData,
 } from '../src/ingest.js';
 import { runTenantQuery } from '../src/tenant-query.js';
 import { startClickHouse, type TestClickHouse } from './clickhouse.js';
@@ -144,6 +145,38 @@ describe('loading a FOCUS export', () => {
     ).rejects.toThrow();
     await discardLoad(ch.ingest, s, loadId);
     expect(await totals(A, AWS_CONN)).toEqual(before);
+  });
+});
+
+describe('purging a deleted connection', () => {
+  it("removes all of that connection's data and nothing else", async () => {
+    const gone = 'c0000000-0000-4000-8000-0000000000a9';
+    await load(slice(A, gone), awsFocus('70'));
+    await load({ ...slice(A, gone), billingPeriodStart: '2026-10-01' }, awsFocus('80'));
+    const keptA = await totals(A, AWS_CONN);
+    const keptB = await totals(B);
+    expect((await totals(A, gone)).billed).toBeGreaterThan(0);
+
+    await purgeConnectionData(ch.ingest, { tenantId: A, connectionId: gone });
+
+    for (const table of ['focus_line_items', 'cost_daily']) {
+      const result = await ch.admin.query({
+        query: `SELECT count() AS n FROM ${table} WHERE connection_id = {c:UUID}`,
+        query_params: { c: gone },
+        format: 'JSONEachRow',
+      });
+      expect(await result.json()).toEqual([{ n: 0 }]);
+    }
+    expect(await totals(A, AWS_CONN)).toEqual(keptA);
+    expect(await totals(B)).toEqual(keptB);
+    // Purging again (a retried job) is harmless.
+    await purgeConnectionData(ch.ingest, { tenantId: A, connectionId: gone });
+  });
+
+  it("needs the right tenant: another tenant's id purges nothing", async () => {
+    const before = await totals(B, B_CONN);
+    await purgeConnectionData(ch.ingest, { tenantId: A, connectionId: B_CONN });
+    expect(await totals(B, B_CONN)).toEqual(before);
   });
 });
 

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   auditLog,
   cloudConnections,
+  connectionPurges,
   createDb,
   createTenant,
   type Db,
@@ -402,5 +403,38 @@ describe('ingestion runs and the worker role', () => {
         pgError('42501', /permission denied/),
       );
     }
+  });
+
+  it('records a deleted connection for purging; only the worker sees it, and only marks it done', async () => {
+    await withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+      tx.delete(cloudConnections).where(eq(cloudConnections.id, acmeConn)),
+    );
+    const pending = await worker
+      .select({ connectionId: connectionPurges.connectionId, tenantId: connectionPurges.tenantId })
+      .from(connectionPurges);
+    expect(pending).toEqual([{ connectionId: acmeConn, tenantId: ACME }]);
+
+    // The API role has no access at all, even inside its own tenant.
+    await expect(
+      withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+        tx.select().from(connectionPurges),
+      ),
+    ).rejects.toMatchObject(pgError('42501', /permission denied/));
+    // The worker cannot invent purges, retarget them or remove the record.
+    await expect(
+      worker.insert(connectionPurges).values({ connectionId: globexConn, tenantId: GLOBEX }),
+    ).rejects.toMatchObject(pgError('42501', /permission denied/));
+    await expect(worker.update(connectionPurges).set({ tenantId: GLOBEX })).rejects.toMatchObject(
+      pgError('42501', /permission denied/),
+    );
+    await expect(worker.delete(connectionPurges)).rejects.toMatchObject(
+      pgError('42501', /permission denied/),
+    );
+    const done = await worker
+      .update(connectionPurges)
+      .set({ purgedAt: new Date() })
+      .where(eq(connectionPurges.connectionId, acmeConn))
+      .returning({ id: connectionPurges.connectionId });
+    expect(done).toEqual([{ id: acmeConn }]);
   });
 });

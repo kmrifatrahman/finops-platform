@@ -321,6 +321,28 @@ async function exists(
   return (await result.json()).length > 0;
 }
 
+/**
+ * Removes every row of a deleted connection (all months, all loads) from the line items and the
+ * rollup. Called only for connections Postgres recorded as deleted (connection_purges, ADR-020).
+ */
+export async function purgeConnectionData(
+  ch: ClickHouseClient,
+  target: { tenantId: string; connectionId: string },
+): Promise<void> {
+  const query_params = {
+    tenant_id: z.uuid().parse(target.tenantId),
+    connection_id: z.uuid().parse(target.connectionId),
+  };
+  const where = 'tenant_id = {tenant_id:UUID} AND connection_id = {connection_id:UUID}';
+  // Rollup first: a crash in between leaves line items without a rollup (invisible to dashboards)
+  // rather than costs for a deleted connection; the purge is retried until it completes.
+  for (const table of ['cost_daily', 'focus_line_items']) {
+    if (await exists(ch, `SELECT 1 FROM ${table} WHERE ${where} LIMIT 1`, query_params)) {
+      await ch.command({ query: `DELETE FROM ${table} WHERE ${where}`, query_params });
+    }
+  }
+}
+
 /** Removes a failed load's rows (best effort; the next successful load also removes them). */
 export async function discardLoad(
   ch: ClickHouseClient,
