@@ -156,3 +156,36 @@ be routed per tenant without changing modules. That would need its own ADR.
 64+ allowed, no composition rules or forced expiry, not the email, last 5 not reused, common/breached-password list; temporary
 lockout after 5 failures with growing wait; TOTP two-factor for everyone, required for Owners and Admins; back-channel logout so
 the web session ends when the IdP session does.
+
+## ADR-020 — Ingestion pipeline: ClickHouse parses files, load-id restatements, reader/ingest users, sample source (Accepted, 2026-12-15)
+**Context:** Phase 2 Step 2 needs billing files from three providers in one FOCUS table, safe re-loading of restated bills,
+database-level tenant isolation in ClickHouse (ADR-015 follow-up) and data to work with before any real cloud is connected
+(ADR-017).
+**Decision:**
+- **Parsing in ClickHouse.** Files are streamed to `INSERT … SELECT … FROM input() FORMAT CSVWithNames`; the column mapping to
+  FOCUS is SQL in `packages/analytics/src/ingest.ts` (AWS and Azure FOCUS exports; the flattened GCP billing export). No Node
+  parsing library. Money is `Decimal(28,10)`; a malformed cost fails the load instead of becoming 0. `provider_name` holds our
+  code (`aws`/`azure`/`gcp`). Results are read as strings (`toString`) so money keeps its precision.
+- **Restatements.** Every load of a slice (tenant, connection, billing month) gets a new `load_id`: insert the new rows, rebuild
+  that slice of `cost_daily`, then delete older loads. DELETEs only run when there is older data (each is a synchronous mutation).
+  Limits: no transactions, so for about a second during a reload a query can see the slice without its rollup or with both line
+  item loads. Acceptable for now; revisit if it matters (e.g. versioned reads).
+- **Which months.** First sync: three months; later: current and previous month (where providers restate). Every 6 hours
+  (`INGESTION_INTERVAL_HOURS`) plus "Sync now"; the worker also plans once at start-up.
+- **ClickHouse users.** `finops_reader` (API): read-only (`readonly=2`), row policies on `focus_line_items` and `cost_daily`
+  require the `SQL_tenant_id` query setting, so a query without a tenant fails instead of returning every tenant.
+  `finops_ingest` (worker): insert/delete on ingestion tables only. Roles in migrations; users and passwords from `.env` via
+  `pnpm analytics:migrate` locally and in CI, from infrastructure elsewhere. The admin user is for migrations only.
+- **Postgres.** `ingestion_runs` (RLS: members read; Owners/Admins request manual runs; one queued/running run per connection by
+  a partial unique index). New `finops_worker` role: cross-tenant by nature, so its policies are not tenant-scoped, but it may
+  only read connections, update their sync columns, and create/update runs; no access to users, memberships, tenants or audit.
+- **Queue.** BullMQ `ingestion` queue; job id = run id, so re-adding never duplicates. 3 attempts with exponential backoff; the
+  last failure marks the run and the connection as failed. The planner abandons runs stuck `running` for 2 h and re-enqueues runs
+  left `queued` (e.g. the API recorded the run but Redis was down: the API answers 503 and the run still happens).
+- **Raw files** are written to `RAW_STORE_DIR` (local disk, `.data/raw`) before loading, at
+  `tenants/{tenant}/connections/{connection}/{YYYY-MM}/{load}/{file}`; the loader reads the stored copy.
+- **Sample source** (`INGESTION_SOURCE=sample`): deterministic generated files per provider (AWS USD, Azure EUR, GCP USD with
+  credits), the connection's own account ids, days up to yesterday. Runs record `source = sample` and the UI says so. `cloud`
+  arrives with the connectors in Step 3.
+- **Exchange rates:** ECB reference rates (public CSV) into `fx_rates` daily, ~13 months on first run. Rows keep their billing
+  currency; conversion to the organisation's currency happens at query time (Phase 3).

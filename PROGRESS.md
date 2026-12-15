@@ -62,15 +62,22 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
 **Verified:** format, lint, boundaries, typecheck, build, audit green; 135 unit tests; 35 integration tests (Postgres RLS 16, API over HTTP 14, ClickHouse + Redis 5); 5 Playwright tests (Edge, against `pnpm dev`).
 - Fix: a sign-in that sat on the Keycloak page for more than 10 minutes failed with "sign-in attempt expired". The login flow now lives 30 minutes (matching Keycloak) and the callback restarts sign-in once if the flow is gone.
 
-### Step 2: ingestion pipeline (next)
-- [ ] FOCUS line-item table + daily rollup rebuild in ClickHouse; ClickHouse row policies (ADR-015 follow-up)
-- [ ] Raw file store (local disk in dev), versioned per billing period loads (restatements), currency conversion (ECB)
-- [ ] BullMQ schedules per connection, on-demand sync, retries; cache invalidation per tenant; sample FOCUS fixtures per provider
+### Step 2: ingestion pipeline (done and verified locally 2026-12-15; not pushed) — ADR-020
+- [x] ClickHouse `focus_line_items` (FOCUS columns, Decimal money) + `cost_daily` rebuilt per load; `fx_rates`
+- [x] ClickHouse parses CSV itself (`input()`): AWS/Azure FOCUS exports and the GCP billing export mapped to FOCUS
+- [x] Restatement-safe loads (new load id → rebuild rollup → drop older loads); reloading never double counts
+- [x] ClickHouse row policies + separate `finops_reader` (API, read-only) and `finops_ingest` (worker) users (closes the ADR-015 follow-up)
+- [x] Postgres `ingestion_runs` with RLS; `finops_worker` role limited to connections and runs; one active run per connection
+- [x] Worker: BullMQ `ingestion` queue, plan every 6 h, retries ×3 with backoff, stuck-run recovery, raw file store (`.data/raw`), cache invalidation per tenant
+- [x] ECB exchange rates daily (conversion happens at query time in Phase 3)
+- [x] Deterministic sample source per provider (dev mode); runs and UI say "sample data"
+- [x] API `POST /connections/:id/sync` (Owner/Admin, audited, 202/409/503) and `GET /connections/:id/runs`; web "Billing data" card with Sync now, last sync, run history, live refresh
+**Verified:** format, lint, boundaries (188 modules), typecheck, build, audit green; 188 unit tests; 55 integration tests (ClickHouse 15, Postgres RLS 21, API over HTTP 19); 6 Playwright tests against `pnpm dev` (incl. Sync now → rows loaded). Running stack: health ready, worker synced 675 rows per AWS connection (3 months), restated reloads kept one load per month, rollup = line items; 8,330 ECB rates loaded.
 ### Step 3: provider connectors (AWS S3/STS, Azure Blob, GCP BigQuery) with mocked SDKs; health checks with exact missing permissions
 ### Step 4: real-cloud check against sandbox accounts (only with Rifat's yes per action)
 
 ## Next up
-- Phase 2 Step 2: ingestion pipeline.
+- Phase 2 Step 3: real provider readers (AWS S3 + STS, Azure Blob, GCP BigQuery) with mocked SDKs, and health checks that name the exact missing permission.
 
 ## Open decisions
 - IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
@@ -78,7 +85,7 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
 - Tenancy: shared databases recorded as ADR-018; revisit only if a customer or regulation requires a dedicated database.
 
 ## Blockers / needs from Rifat
-- OK to push 6 local commits (Phase 2 Step 1, sign-in fix, docs).
+- OK to push 14 local commits (Phase 2 Steps 1–2, sign-in fix, docs).
 - Product name: the web shell says **"CloudOpt"** (from the folder name); README/repo say "FinOps Platform". Which one? Entra ID app registration only needed when moving off local Keycloak.
 
 ## Known issues / notes
@@ -93,9 +100,13 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
 - CI e2e does not upload Playwright traces yet (needs a SHA-pinned `actions/upload-artifact`); it prints server logs on failure.
 - Invitations, member management and API keys are not built yet (Phase 1 scope was sign-in, RBAC, switcher, audit).
 - After pulling schema changes, run `pnpm db:migrate`. Don't run `pnpm build` while `pnpm dev` is running (the API restarts in a loop).
+- Ingestion in dev loads **generated sample data** (`INGESTION_SOURCE=sample`); `cloud` arrives in Step 3. Raw files go to `.data/raw` (gitignored).
+- After pulling: `pnpm db:migrate && pnpm db:seed && pnpm analytics:migrate` (creates the `finops_worker` login and the ClickHouse reader/ingest users from `.env`).
+- During a restated reload, a query can for about a second see a month without its rollup or with two loads (no ClickHouse transactions; ADR-020).
 - Self sign-up is off in local Keycloak (`registrationAllowed: false`); only the seeded users can sign in.
 
 ## Session log
+- 2026-12-15: Phase 2 Step 2 (ingestion pipeline) built and verified locally: FOCUS tables, row policies with reader/ingest users, worker role, sample source, BullMQ sync + schedules, ECB rates, sync API and UI. ADR-020.
 - 2026-12-14: Explained cloud access (identifiers only, customer-run read-only templates, short-lived tokens), tenancy, Keycloak and ClickHouse; wrote `docs/architecture.md`, ADR-018 (shared databases) and ADR-019 (identity rules); added guardrails to CLAUDE.md. Fixed slow first sign-in failing as "expired".
 - 2026-12-14: Project restarted from scratch. Initial CLAUDE.md, PROGRESS.md, .env.example pushed.
 - 2026-12-14: Master prompt rewritten. Stack moved from .NET + Azure Service Bus to TypeScript (Next.js, NestJS/Fastify) + BullMQ on Redis for speed and simplicity; full feature scope written out; performance budget and security-by-default sections added.

@@ -11,8 +11,8 @@ scope and rules are in `CLAUDE.md`.
 - Isolation is enforced in layers:
   - **Postgres row-level security:** the database itself hides other tenants' rows, based on the tenant and user set for each
     request. Code that forgets a `WHERE tenant_id = …` still cannot read another tenant's data.
-  - **ClickHouse:** every query goes through a query builder that adds the tenant filter (database row policies follow in
-    Phase 2 Step 2).
+  - **ClickHouse:** every query goes through a query builder that adds the tenant filter, and the API's database user is
+    limited by row policies to the tenant named on each query (ADR-020).
   - **Redis:** keys are prefixed with the tenant ID.
   - Integration tests prove tenant A cannot read tenant B in every store.
 - Finding, exporting or deleting one customer's data is one filter (`tenant_id = …`); deleting an organisation cascades to its
@@ -58,14 +58,33 @@ The customer never gives CloudOpt a password, key or secret. There is no field f
 - Status in development: CloudOpt's own identities do not exist yet (templates show placeholders and a warning); the sign-in
   code and health check arrive in Phase 2 Step 3. Creating real identities needs Rifat's yes per resource.
 
-## 4. Where data lives
+## 4. Getting billing data in (ADR-020)
+
+1. Every 6 hours, and when an Owner or Admin clicks **Sync now**, a sync run is recorded for the connection and handed to the
+   worker. A connection never has two syncs at once.
+2. The worker asks the connection's billing source for each month's files. The first sync loads three months; later syncs reload
+   the current and previous month, because providers correct (restate) recent bills.
+3. Each file is saved unchanged (raw copy) and then loaded by ClickHouse, which maps it to the FOCUS standard.
+4. The new load replaces the month's previous load, and the daily summary for that month is rebuilt. Loading the same month
+   twice never double counts.
+5. The run is marked done, the connection healthy, and the organisation's dashboard cache is cleared.
+
+In development the source is **sample data** generated per connection (no cloud access); the page says so. The real AWS, Azure and
+GCP readers come next (Phase 2 Step 3). European Central Bank exchange rates are loaded daily; costs keep their original currency
+and are converted when queried.
+
+ClickHouse users: the API reads as `finops_reader`, which only ever sees the organisation named on each query (a query without one
+fails); the worker writes as `finops_ingest`. In Postgres the worker uses its own `finops_worker` role, limited to connections
+and sync runs.
+
+## 5. Where data lives
 
 | Store | Holds | Why |
 |---|---|---|
-| **Postgres** | App data: organisations, users, roles, cloud connections, audit log; later budgets and recommendation status | Many small, safe reads and writes, with row-level security |
-| **ClickHouse** | Cost data: billing line items (FOCUS format), daily rollups, usage metrics | Totals over millions or billions of rows in well under a second (cost explorer budget: < 800 ms for 13 months) |
+| **Postgres** | App data: organisations, users, roles, cloud connections, sync runs, audit log; later budgets and recommendation status | Many small, safe reads and writes, with row-level security |
+| **ClickHouse** | Cost data: billing line items (FOCUS format), daily rollups, exchange rates; later usage metrics | Totals over millions or billions of rows in well under a second (cost explorer budget: < 800 ms for 13 months) |
 | **Redis** | Web sessions, login flows, dashboard cache, rate limits, BullMQ job queues | Fast and short-lived |
-| **Local disk → Azure Blob** | Raw billing files as downloaded, for reprocessing | Restated bills can be reloaded without asking the cloud again |
+| **Local disk (`.data/raw`) → Azure Blob** | Raw billing files as downloaded, for reprocessing | Restated bills can be reloaded without asking the cloud again |
 
 Billing line items never go into Postgres. Long work (ingestion, recommendation runs, reports, AI analysis) always runs in the
 worker, never inside a web request.
