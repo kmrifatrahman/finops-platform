@@ -168,8 +168,9 @@ database-level tenant isolation in ClickHouse (ADR-015 follow-up) and data to wo
   code (`aws`/`azure`/`gcp`). Results are read as strings (`toString`) so money keeps its precision.
 - **Restatements.** Every load of a slice (tenant, connection, billing month) gets a new `load_id`: insert the new rows, rebuild
   that slice of `cost_daily`, then delete older loads. DELETEs only run when there is older data (each is a synchronous mutation).
-  Limits: no transactions, so for about a second during a reload a query can see the slice without its rollup or with both line
-  item loads. Acceptable for now; revisit if it matters (e.g. versioned reads).
+  Limits: no transactions, and each DELETE is a synchronous mutation (measured 4–8 s locally), so for several seconds during a
+  reload a query can see the slice without its rollup or with two line-item loads. **Phase 3 fix:** cost queries read only the
+  current load of each slice (a small "current loads" record written at finalise), which makes the switch atomic for readers.
 - **Which months.** First sync: three months; later: current and previous month (where providers restate). Every 6 hours
   (`INGESTION_INTERVAL_HOURS`) plus "Sync now"; the worker also plans once at start-up.
 - **ClickHouse users.** `finops_reader` (API): read-only (`readonly=2`), row policies on `focus_line_items` and `cost_daily`
@@ -180,12 +181,26 @@ database-level tenant isolation in ClickHouse (ADR-015 follow-up) and data to wo
   a partial unique index). New `finops_worker` role: cross-tenant by nature, so its policies are not tenant-scoped, but it may
   only read connections, update their sync columns, and create/update runs; no access to users, memberships, tenants or audit.
 - **Queue.** BullMQ `ingestion` queue; job id = run id, so re-adding never duplicates. 3 attempts with exponential backoff; the
-  last failure marks the run and the connection as failed. The planner abandons runs stuck `running` for 2 h and re-enqueues runs
-  left `queued` (e.g. the API recorded the run but Redis was down: the API answers 503 and the run still happens).
+  last failure marks the run and the connection as failed. A maintenance job every 5 minutes abandons runs stuck `running` for 2 h
+  and re-enqueues runs left `queued` (e.g. the API recorded the run but Redis was down: the API answers 503 and the run starts
+  within minutes). BullMQ runs a newly created interval scheduler at once but an existing one only after its interval, so the
+  extra start-up run is added only for schedulers that already existed.
+- **Messages.** Customers see the source's own plain message (`BillingSourceError`, for things they can fix, such as a missing
+  permission) or a generic "temporary problem on our side"; technical detail (e.g. `ECONNREFUSED`) goes to our logs only.
+  Repeating client errors (Redis, ClickHouse or a database down) are logged once, then once a minute with a count, in the
+  worker, API and web (shared `throttledErrorLog` in `@finops/config`; the ClickHouse client's own console logger is replaced by
+  one structured line). Logged errors include their `cause` chain, since Drizzle hides the database's reason in it.
+- **Abandoned jobs.** When the worker dies mid-job repeatedly, BullMQ fails the job as "stalled" without running our code; the
+  worker's `failed` handler then marks the run failed, so it never stays `running` until the 2-hour stale check.
+- **Deleting a connection** (or its tenant) records it in `connection_purges` via a Postgres trigger; the maintenance job removes
+  its ClickHouse rows and raw files, clears the tenant cache and marks the purge done. Purges need this positive record, never
+  "not found in Postgres", so a visibility bug cannot wipe live data. A sync checks the connection still exists before making a
+  load current and stops quietly if it was deleted; anything that slips through is removed by the purge.
 - **Raw files** are written to `RAW_STORE_DIR` (local disk, `.data/raw`) before loading, at
   `tenants/{tenant}/connections/{connection}/{YYYY-MM}/{load}/{file}`; the loader reads the stored copy.
 - **Sample source** (`INGESTION_SOURCE=sample`): deterministic generated files per provider (AWS USD, Azure EUR, GCP USD with
   credits), the connection's own account ids, days up to yesterday. Runs record `source = sample` and the UI says so. `cloud`
   arrives with the connectors in Step 3.
-- **Exchange rates:** ECB reference rates (public CSV) into `fx_rates` daily, ~13 months on first run. Rows keep their billing
+- **Exchange rates:** ECB reference rates (public CSV) into `fx_rates` daily, ~13 months on first run. The table is a
+  ReplacingMergeTree and the daily refresh reloads the last week, so readers use `FINAL` (or `argMax`) to see one rate per day. Rows keep their billing
   currency; conversion to the organisation's currency happens at query time (Phase 3).

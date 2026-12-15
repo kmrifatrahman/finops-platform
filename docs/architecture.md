@@ -69,6 +69,11 @@ The customer never gives CloudOpt a password, key or secret. There is no field f
    twice never double counts.
 5. The run is marked done, the connection healthy, and the organisation's dashboard cache is cleared.
 
+If a sync fails three times, the run and the connection show a plain message: either what the customer can fix (for example a
+missing permission) or "a temporary problem on our side"; technical details stay in our logs. Every 5 minutes the worker re-sends
+syncs that never reached it and gives up on syncs stuck for 2 hours. When a connection is deleted, the database records it and
+the worker removes its cost data and raw files within minutes.
+
 In development the source is **sample data** generated per connection (no cloud access); the page says so. The real AWS, Azure and
 GCP readers come next (Phase 2 Step 3). European Central Bank exchange rates are loaded daily; costs keep their original currency
 and are converted when queried.

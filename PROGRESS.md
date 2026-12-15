@@ -73,6 +73,18 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
 - [x] Deterministic sample source per provider (dev mode); runs and UI say "sample data"
 - [x] API `POST /connections/:id/sync` (Owner/Admin, audited, 202/409/503) and `GET /connections/:id/runs`; web "Billing data" card with Sync now, last sync, run history, live refresh
 **Verified:** format, lint, boundaries (188 modules), typecheck, build, audit green; 188 unit tests; 55 integration tests (ClickHouse 15, Postgres RLS 21, API over HTTP 19); 6 Playwright tests against `pnpm dev` (incl. Sync now → rows loaded). Running stack: health ready, worker synced 675 rows per AWS connection (3 months), restated reloads kept one load per month, rollup = line items; 8,330 ECB rates loaded.
+
+**Live check and fixes (2026-12-16).** A hands-on check (three providers, double clicks, viewer and cross-tenant access, ClickHouse
+and Redis outages, worker killed mid-sync, deletes) found and fixed:
+- [x] Deleting a connection left its cost data and raw files → deletions are recorded by a Postgres trigger (`connection_purges`) and purged by the worker within 5 minutes
+- [x] A sync kept loading data for a connection deleted mid-sync → it now discards the load and stops
+- [x] A sync whose hand-off to the worker failed waited up to 6 h → recovery every 5 minutes
+- [x] Runs stayed `running` when BullMQ gave up on a stalled job → marked failed straight away
+- [x] Customers saw raw errors (`ECONNREFUSED`) → plain messages; detail in logs only
+- [x] First plan and ECB download ran twice on an empty Redis → start-up run only for existing schedulers
+- [x] Log floods during outages (≈2.4 lines/s in the worker, stack traces from web/ClickHouse clients) → one line per error per minute; causes included
+- [x] ADR-020's reload window corrected (several seconds, not ~1 s); Phase 3 reads only the current load
+**Verified:** format, lint, boundaries (195 modules), typecheck, build, audit green; 207 unit tests; 58 integration tests (Postgres 22, ClickHouse 17, API 19); 6 Playwright tests; each fix re-checked in the running app (purge removed all rows and files; deleted-mid-sync load discarded; planted lost run recovered in < 5 min; Redis outage 75 s → worker 10, API 4, web 0 log lines).
 ### Step 3: provider connectors (AWS S3/STS, Azure Blob, GCP BigQuery) with mocked SDKs; health checks with exact missing permissions
 ### Step 4: real-cloud check against sandbox accounts (only with Rifat's yes per action)
 
@@ -85,7 +97,7 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
 - Tenancy: shared databases recorded as ADR-018; revisit only if a customer or regulation requires a dedicated database.
 
 ## Blockers / needs from Rifat
-- OK to push 14 local commits (Phase 2 Steps 1–2, sign-in fix, docs).
+- OK to push 18 local commits (Phase 2 Steps 1–2, sign-in fix, docs).
 - Product name: the web shell says **"CloudOpt"** (from the folder name); README/repo say "FinOps Platform". Which one? Entra ID app registration only needed when moving off local Keycloak.
 
 ## Known issues / notes
@@ -102,10 +114,13 @@ JWTs visible to page scripts. API returns 401 without a token. **GitHub (2026-12
 - After pulling schema changes, run `pnpm db:migrate`. Don't run `pnpm build` while `pnpm dev` is running (the API restarts in a loop).
 - Ingestion in dev loads **generated sample data** (`INGESTION_SOURCE=sample`); `cloud` arrives in Step 3. Raw files go to `.data/raw` (gitignored).
 - After pulling: `pnpm db:migrate && pnpm db:seed && pnpm analytics:migrate` (creates the `finops_worker` login and the ClickHouse reader/ingest users from `.env`).
-- During a restated reload, a query can for about a second see a month without its rollup or with two loads (no ClickHouse transactions; ADR-020).
+- During a restated reload, a query can for several seconds see a month without its rollup or with two loads (no ClickHouse transactions; ADR-020). Phase 3 cost queries must read only the current load.
+- `fx_rates` keeps duplicate rows until ClickHouse merges them; read it with `FINAL`.
+- Docker Desktop was wiped on 2026-12-15 (~23:09 Dhaka, cause unknown); local data was recreated with migrate + seed.
 - Self sign-up is off in local Keycloak (`registrationAllowed: false`); only the seeded users can sign in.
 
 ## Session log
+- 2026-12-16: Live check of Phase 2 Step 2 found 7 problems (data left after deleting a connection, syncs continuing after delete, lost runs waiting 6 h, stalled runs stuck, raw errors shown, double start-up runs, log floods); all fixed with regression tests and re-checked in the running app.
 - 2026-12-15: Phase 2 Step 2 (ingestion pipeline) built and verified locally: FOCUS tables, row policies with reader/ingest users, worker role, sample source, BullMQ sync + schedules, ECB rates, sync API and UI. ADR-020.
 - 2026-12-14: Explained cloud access (identifiers only, customer-run read-only templates, short-lived tokens), tenancy, Keycloak and ClickHouse; wrote `docs/architecture.md`, ADR-018 (shared databases) and ADR-019 (identity rules); added guardrails to CLAUDE.md. Fixed slow first sign-in failing as "expired".
 - 2026-12-14: Project restarted from scratch. Initial CLAUDE.md, PROGRESS.md, .env.example pushed.
