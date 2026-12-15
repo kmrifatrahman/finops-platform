@@ -1,4 +1,5 @@
 import { type Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import { type ClickHouseClient } from '@clickhouse/client';
 import { z } from 'zod';
 
@@ -264,7 +265,7 @@ export async function loadBillingFile(ch: ClickHouseClient, input: LoadFileInput
       input_format_csv_empty_as_default: 1,
     },
   });
-  result.stream.destroy();
+  await finished(result.stream.resume());
 }
 
 /**
@@ -347,5 +348,5 @@ export async function loadEcbRates(ch: ClickHouseClient, csv: Readable): Promise
     values: csv,
     clickhouse_settings: { input_format_skip_unknown_fields: 1 },
   });
-  result.stream.destroy();
+  await finished(result.stream.resume());
 }

@@ -4,6 +4,7 @@ import { Redis } from 'ioredis';
 import { pino } from 'pino';
 import { HEARTBEAT_JOB, processHeartbeat, scheduleHeartbeat, SYSTEM_QUEUE } from './heartbeat.js';
 import { errorMessage } from './error-message.js';
+import { startIngestion } from './ingestion/runtime.js';
 import { shutdownTelemetry } from './otel.js';
 
 const env = loadEnv(workerEnvSchema);
@@ -43,10 +44,12 @@ worker.on('error', (error) => {
   logger.error({ err: errorMessage(error) }, 'worker error');
 });
 
+const stopIngestion = await startIngestion(env, connection, logger);
+
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
     logger.info({ signal }, 'shutting down');
-    void Promise.allSettled([worker.close(), queue.close()])
+    void Promise.allSettled([worker.close(), queue.close(), stopIngestion()])
       .then(() => {
         connection.disconnect();
         return shutdownTelemetry();

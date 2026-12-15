@@ -12,16 +12,24 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@clickhouse/client": "1.26.0",
+    "@finops/analytics": "workspace:*",
     "@finops/config": "workspace:*",
+    "@finops/connectors": "workspace:*",
+    "@finops/contracts": "workspace:*",
+    "@finops/db": "workspace:*",
     "@opentelemetry/auto-instrumentations-node": "0.84.1",
     "@opentelemetry/sdk-node": "0.302.0",
     "bullmq": "6.7.14",
+    "drizzle-orm": "0.45.4",
     "import-in-the-middle": "3.7.2",
     "ioredis": "6.1.1",
+    "pg": "8.23.1",
     "pino": "10.4.0"
   },
   "devDependencies": {
     "@swc-node/register": "1.12.1",
-    "@swc/core": "1.16.30"
+    "@swc/core": "1.16.30",
+    "@types/pg": "8.23.1"
   }
 }

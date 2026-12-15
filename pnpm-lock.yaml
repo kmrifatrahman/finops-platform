@@ -266,6 +266,9 @@ importers:
       '@opentelemetry/sdk-node':
         specifier: 0.302.0
         version: 0.302.0(@opentelemetry/api@1.10.0)(supports-color@7.2.0)
+      bullmq:
+        specifier: 6.7.14
+        version: 6.7.14(ioredis@6.1.1(supports-color@7.2.0))(pg@8.23.1)
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(pg@8.23.1)
@@ -403,9 +406,24 @@ importers:
 
   apps/worker:
     dependencies:
+      '@clickhouse/client':
+        specifier: 1.26.0
+        version: 1.26.0
+      '@finops/analytics':
+        specifier: workspace:*
+        version: link:../../packages/analytics
       '@finops/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@finops/connectors':
+        specifier: workspace:*
+        version: link:../../packages/connectors
+      '@finops/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@finops/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@opentelemetry/auto-instrumentations-node':
         specifier: 0.84.1
         version: 0.84.1(@opentelemetry/api@1.10.0)(@opentelemetry/core@3.1.2(@opentelemetry/api@1.10.0))(supports-color@7.2.0)
@@ -415,12 +433,18 @@ importers:
       bullmq:
         specifier: 6.7.14
         version: 6.7.14(ioredis@6.1.1(supports-color@7.2.0))(pg@8.23.1)
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(pg@8.23.1)
       import-in-the-middle:
         specifier: 3.7.2
         version: 3.7.2
       ioredis:
         specifier: 6.1.1
         version: 6.1.1(supports-color@7.2.0)
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
       pino:
         specifier: 10.4.0
         version: 10.4.0
@@ -431,6 +455,9 @@ importers:
       '@swc/core':
         specifier: 1.16.30
         version: 1.16.30(@swc/helpers@0.5.24)
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
 
   packages/analytics:
     dependencies:
