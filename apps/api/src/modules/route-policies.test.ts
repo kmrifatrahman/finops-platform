@@ -6,6 +6,7 @@ import { AUDIT_KEY, PERMISSION_KEY, PUBLIC_KEY, USER_SCOPED_KEY } from '../commo
 import { AuditController } from './audit/audit.controller.js';
 import { ConnectionsController } from './connections/connections.controller.js';
 import { HealthController } from './health/health.controller.js';
+import { IngestionController } from './ingestion/ingestion.controller.js';
 import { MeController } from './identity/me.controller.js';
 import { TenantsController } from './tenancy/tenants.controller.js';
 
@@ -16,6 +17,7 @@ const CONTROLLERS: Type[] = [
   TenantsController,
   AuditController,
   ConnectionsController,
+  IngestionController,
 ];
 
 const routes = CONTROLLERS.flatMap((controller) =>

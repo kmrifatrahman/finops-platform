@@ -5,7 +5,10 @@ import {
   auditLogPageSchema,
   connectionListSchema,
   connectionSchema,
+  ingestionRunListSchema,
+  ingestionRunSchema,
   onboardingSchema,
+  type SyncConnectionJob,
   currentTenantSchema,
   meSchema,
   membersSchema,
@@ -17,10 +20,11 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorageService } from '@nestjs/throttler';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/configure-app.js';
 import { ACCESS_TOKEN_VERIFIER, RATE_LIMIT_STORAGE } from '../src/infra/tokens.js';
+import { SyncQueue } from '../src/modules/ingestion/sync-queue.js';
 
 type PrivateKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 
@@ -31,6 +35,16 @@ const GLOBEX = DEV_TENANTS.globex.id;
 let database: TestDatabase;
 let app: NestFastifyApplication;
 let signingKey: PrivateKey;
+/** Stands in for BullMQ: records jobs, or fails like an unreachable Redis. */
+const syncQueue = {
+  jobs: [] as SyncConnectionJob[],
+  down: false,
+  enqueue: vi.fn((job: SyncConnectionJob) => {
+    if (syncQueue.down) return Promise.reject(new Error('connect ECONNREFUSED'));
+    syncQueue.jobs.push(job);
+    return Promise.resolve();
+  }),
+};
 
 const tokenFor = (user: (typeof DEV_USERS)[keyof typeof DEV_USERS]) =>
   new SignJWT({ email: user.email, name: user.displayName })
@@ -88,6 +102,8 @@ beforeAll(async () => {
     )
     .overrideProvider(RATE_LIMIT_STORAGE)
     .useValue(new ThrottlerStorageService())
+    .overrideProvider(SyncQueue)
+    .useValue(syncQueue)
     .compile();
   app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), {
     logger: false,
@@ -344,5 +360,128 @@ describe('cloud connections', () => {
       (await call('GET', '/connections/not-a-uuid', { user: DEV_USERS.alice, tenant: ACME }))
         .statusCode,
     ).toBe(400);
+  });
+});
+
+describe('connection syncs', () => {
+  let acmeConnection: string;
+  let globexConnection: string;
+
+  beforeAll(async () => {
+    const create = async (
+      user: (typeof DEV_USERS)[keyof typeof DEV_USERS],
+      tenant: string,
+      name: string,
+    ) => {
+      const res = await call('POST', '/connections', {
+        user,
+        tenant,
+        body: {
+          provider: 'aws',
+          name,
+          config: { accountId: '123456789012', exportBucket: 'sync-test-exports' },
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return connectionSchema.parse(res.json()).id;
+    };
+    acmeConnection = await create(DEV_USERS.alice, ACME, 'Sync test Acme');
+    globexConnection = await create(DEV_USERS.bob, GLOBEX, 'Sync test Globex');
+  });
+
+  it('queues a manual sync for the worker and shows it in the runs', async () => {
+    const res = await call('POST', `/connections/${acmeConnection}/sync`, {
+      user: DEV_USERS.alice,
+      tenant: ACME,
+    });
+    expect(res.statusCode).toBe(202);
+    const run = ingestionRunSchema.parse(res.json());
+    expect(run).toMatchObject({
+      status: 'queued',
+      trigger: 'manual',
+      connectionId: acmeConnection,
+    });
+    expect(syncQueue.jobs).toEqual([
+      { runId: run.id, tenantId: ACME, connectionId: acmeConnection },
+    ]);
+
+    const runs = ingestionRunListSchema.parse(
+      (
+        await call('GET', `/connections/${acmeConnection}/runs`, {
+          user: DEV_USERS.alice,
+          tenant: ACME,
+        })
+      ).json(),
+    );
+    expect(runs.runs.map((r) => r.id)).toEqual([run.id]);
+  });
+
+  it('refuses a second sync while one is queued or running', async () => {
+    const res = await call('POST', `/connections/${acmeConnection}/sync`, {
+      user: DEV_USERS.alice,
+      tenant: ACME,
+    });
+    expect(res.statusCode).toBe(409);
+    expect(syncQueue.jobs).toHaveLength(1);
+  });
+
+  it('lets viewers see runs but not start syncs, and hides other tenants', async () => {
+    // alice is a Viewer in Globex
+    expect(
+      (
+        await call('POST', `/connections/${globexConnection}/sync`, {
+          user: DEV_USERS.alice,
+          tenant: GLOBEX,
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await call('GET', `/connections/${globexConnection}/runs`, {
+          user: DEV_USERS.alice,
+          tenant: GLOBEX,
+        })
+      ).statusCode,
+    ).toBe(200);
+    // bob (Admin of Globex) cannot reach Acme's connection from his tenant
+    for (const [method, path] of [
+      ['POST', 'sync'],
+      ['GET', 'runs'],
+    ] as const) {
+      const res = await call(method, `/connections/${acmeConnection}/${path}`, {
+        user: DEV_USERS.bob,
+        tenant: GLOBEX,
+      });
+      expect(res.statusCode).toBe(404);
+    }
+  });
+
+  it('keeps the run queued and says so when the job queue is down', async () => {
+    syncQueue.down = true;
+    try {
+      const res = await call('POST', `/connections/${globexConnection}/sync`, {
+        user: DEV_USERS.bob,
+        tenant: GLOBEX,
+      });
+      expect(res.statusCode).toBe(503);
+      const runs = ingestionRunListSchema.parse(
+        (
+          await call('GET', `/connections/${globexConnection}/runs`, {
+            user: DEV_USERS.bob,
+            tenant: GLOBEX,
+          })
+        ).json(),
+      );
+      expect(runs.runs[0]?.status).toBe('queued'); // the worker's planner re-enqueues it
+    } finally {
+      syncQueue.down = false;
+    }
+  });
+
+  it('records the request in the audit log', async () => {
+    const page = auditLogPageSchema.parse(
+      (await call('GET', '/audit-log', { user: DEV_USERS.alice, tenant: ACME })).json(),
+    );
+    expect(page.events.map((e) => e.action)).toContain('connection.sync');
   });
 });
