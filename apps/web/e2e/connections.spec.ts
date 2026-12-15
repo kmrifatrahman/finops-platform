@@ -65,3 +65,36 @@ test('an owner adds an AWS connection and gets read-only setup steps', async ({ 
   await expect(page).toHaveURL(/\/connections$/);
   await expect(page.getByText(name)).toHaveCount(0);
 });
+
+test('an owner syncs a connection and sees the loaded billing data', async ({ page }) => {
+  test.setTimeout(90_000); // the worker loads three months in the background
+  const name = `GCP sync e2e ${Date.now()}`;
+  await signInAsAlice(page);
+  await page.goto('/connections/new');
+  await page.getByText('Google Cloud', { exact: true }).click();
+  await page.getByLabel('Connection name').fill(name);
+  await page.getByLabel('Billing account ID').fill('01ABCD-234567-89EF01');
+  await page.getByLabel('Project with the BigQuery export').fill('acme-billing');
+  await page.getByLabel('BigQuery dataset').fill('billing_export');
+  await page
+    .getByLabel('Detailed usage cost table')
+    .fill('gcp_billing_export_resource_v1_01ABCD_234567_89EF01');
+  await page.getByRole('button', { name: 'Save and show setup steps' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+  await expect(page.getByTestId('last-sync')).toHaveText('Not synced yet.');
+
+  // The worker loads development sample data (INGESTION_SOURCE=sample).
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  const runs = page.getByTestId('runs');
+  await expect(runs).toContainText('Manual');
+  await expect(runs.getByText('Done')).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByTestId('last-sync')).toContainText('Sample data (development)');
+  await expect(page.getByText('Healthy')).toBeVisible();
+  const rows = Number(
+    (await runs.locator('tbody tr').first().locator('td').nth(3).innerText()).replaceAll(',', ''),
+  );
+  expect(rows).toBeGreaterThan(0);
+
+  await page.getByRole('button', { name: 'Delete connection' }).click();
+  await expect(page).toHaveURL(/\/connections$/);
+});

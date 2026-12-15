@@ -1,6 +1,6 @@
 'use server';
 
-import { connectionSchema, createConnectionSchema } from '@finops/contracts';
+import { connectionSchema, createConnectionSchema, ingestionRunSchema } from '@finops/contracts';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
@@ -87,4 +87,37 @@ export async function deleteConnection(formData: FormData): Promise<void> {
   });
   revalidatePath('/connections');
   redirect('/connections');
+}
+
+export interface SyncState {
+  error?: string;
+}
+
+/** Asks the API to sync a connection now; the page polls the runs while it is in progress. */
+export async function syncConnection(_previous: SyncState, formData: FormData): Promise<SyncState> {
+  const { current, activeTenant } = await getAppContext();
+  const id = z.uuid().safeParse(formData.get('id'));
+  if (!activeTenant || !id.success) redirect('/connections');
+  try {
+    await apiCall(current.session, `/connections/${id.data}/sync`, ingestionRunSchema, {
+      method: 'POST',
+      tenantId: activeTenant.tenantId,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 409 || error.status === 503)) {
+      revalidatePath(`/connections/${id.data}`);
+      return {
+        error:
+          error.status === 409
+            ? 'A sync is already in progress.'
+            : 'The sync is queued and will start as soon as the job queue is available.',
+      };
+    }
+    if (error instanceof ApiError && error.status === 403) {
+      return { error: 'Only Owners and Admins can start a sync.' };
+    }
+    return { error: 'The sync could not be started. Please try again.' };
+  }
+  revalidatePath(`/connections/${id.data}`);
+  return {};
 }

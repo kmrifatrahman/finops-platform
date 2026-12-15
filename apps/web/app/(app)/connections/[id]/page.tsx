@@ -1,10 +1,16 @@
 import { can } from '@finops/auth';
-import { connectionSchema, onboardingSchema, PROVIDER_LABELS } from '@finops/contracts';
+import {
+  connectionSchema,
+  ingestionRunListSchema,
+  onboardingSchema,
+  PROVIDER_LABELS,
+} from '@finops/contracts';
 import { Download, TriangleAlert } from 'lucide-react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ConnectionStatusBadge } from '@/components/connection-status';
 import { CopyButton } from '@/components/copy-button';
+import { SyncPanel } from '@/components/sync-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError, apiCall } from '@/lib/server/api';
@@ -22,11 +28,12 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
   if (!activeTenant) return null;
   const opts = { tenantId: activeTenant.tenantId };
 
-  let connection, onboarding;
+  let connection, onboarding, runs;
   try {
-    [connection, onboarding] = await Promise.all([
+    [connection, onboarding, { runs }] = await Promise.all([
       apiCall(current.session, `/connections/${id}`, connectionSchema, opts),
       apiCall(current.session, `/connections/${id}/onboarding`, onboardingSchema, opts),
+      apiCall(current.session, `/connections/${id}/runs`, ingestionRunListSchema, opts),
     ]);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
@@ -66,6 +73,24 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
           <p>{onboarding.warning}</p>
         </div>
       )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Billing data</CardTitle>
+          <CardDescription>
+            Syncs load the current and previous month (the first sync loads three months), so
+            corrected bills replace earlier data.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <SyncPanel
+            connectionId={connection.id}
+            lastSyncAt={connection.lastSyncAt}
+            runs={runs}
+            canManage={canManage}
+          />
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

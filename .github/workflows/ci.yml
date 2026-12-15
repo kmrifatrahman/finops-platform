@@ -82,22 +82,28 @@ jobs:
       - run: pnpm infra:up
       - run: pnpm db:migrate && pnpm db:seed && pnpm analytics:migrate
       - run: pnpm build
-      - name: Start API and web
+      - name: Start API, web and worker
         run: |
           pnpm --filter @finops/api start > api.log 2>&1 &
           pnpm --filter @finops/web start > web.log 2>&1 &
+          # The worker syncs connections with generated sample data (INGESTION_SOURCE=sample).
+          pnpm --filter @finops/worker start > worker.log 2>&1 &
           for i in $(seq 1 60); do
             curl -sf http://localhost:4000/health/ready > /dev/null &&
-              curl -sf http://localhost:3000/signed-out > /dev/null && exit 0
+              curl -sf http://localhost:3000/signed-out > /dev/null &&
+              grep -q 'ingestion started' worker.log && exit 0
             sleep 2
           done
-          cat api.log web.log
+          cat api.log web.log worker.log
           exit 1
       - run: pnpm --filter @finops/web exec playwright install --with-deps chromium
       - name: Playwright
         run: pnpm --filter @finops/web test:e2e
         env:
           PLAYWRIGHT_CHANNEL: chromium
+      - name: Server logs
+        if: failure()
+        run: tail -n 200 api.log web.log worker.log
       - name: Server logs on failure
         if: failure()
         run: tail -n 200 api.log web.log
