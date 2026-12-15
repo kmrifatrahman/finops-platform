@@ -292,7 +292,11 @@ export async function finalizeLoad(
     'charge_category',
     'billing_currency',
   ];
-  await ch.command({ query: `DELETE FROM cost_daily WHERE ${SLICE_WHERE}`, query_params });
+  // A DELETE is a synchronous mutation (about a second or more each), so it only runs when there
+  // is something to remove: a first load of a month needs none.
+  if (await exists(ch, `SELECT 1 FROM cost_daily WHERE ${SLICE_WHERE} LIMIT 1`, query_params)) {
+    await ch.command({ query: `DELETE FROM cost_daily WHERE ${SLICE_WHERE}`, query_params });
+  }
   await ch.command({
     query: `INSERT INTO cost_daily (${dims.join(', ')}, billed_cost, effective_cost, list_cost)
             SELECT ${dims.join(', ')}, sum(billed_cost), sum(effective_cost), sum(list_cost)
@@ -301,11 +305,20 @@ export async function finalizeLoad(
             GROUP BY ${dims.join(', ')}`,
     query_params,
   });
-  await ch.command({
-    query: `DELETE FROM focus_line_items WHERE ${SLICE_WHERE} AND load_id != {load_id:UUID}`,
-    query_params,
-  });
+  const older = `${SLICE_WHERE} AND load_id != {load_id:UUID}`;
+  if (await exists(ch, `SELECT 1 FROM focus_line_items WHERE ${older} LIMIT 1`, query_params)) {
+    await ch.command({ query: `DELETE FROM focus_line_items WHERE ${older}`, query_params });
+  }
   return countLoadRows(ch, slice, loadId);
+}
+
+async function exists(
+  ch: ClickHouseClient,
+  query: string,
+  query_params: Record<string, unknown>,
+): Promise<boolean> {
+  const result = await ch.query({ query, query_params, format: 'JSONEachRow' });
+  return (await result.json()).length > 0;
 }
 
 /** Removes a failed load's rows (best effort; the next successful load also removes them). */
