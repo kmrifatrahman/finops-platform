@@ -14,12 +14,23 @@ async function signInAsAlice(page: Page) {
     (await switcher.inputValue()) !==
     (await switcher.locator('option', { hasText: 'Acme Corp' }).getAttribute('value'))
   ) {
-    await switcher.selectOption({ label: 'Acme Corp' });
-    await expect(page.getByTestId('active-role')).toHaveText('Owner');
+    await switchTo(page, 'Acme Corp', 'Owner');
   }
 }
 
+/**
+ * Switches organisation and waits for the new role. Retries because a select changed before the
+ * page has hydrated does not submit (slow first compiles under `pnpm dev`).
+ */
+async function switchTo(page: Page, organisation: string, role: string) {
+  await expect(async () => {
+    await page.getByLabel('Organisation').selectOption({ label: organisation });
+    await expect(page.getByTestId('active-role')).toHaveText(role, { timeout: 3_000 });
+  }).toPass({ timeout: 30_000 });
+}
+
 test('an owner adds an AWS connection and gets read-only setup steps', async ({ page }) => {
+  test.setTimeout(90_000);
   const name = `AWS e2e ${Date.now()}`;
   await signInAsAlice(page);
   await page.getByRole('link', { name: 'Cloud connections' }).click();
@@ -49,16 +60,14 @@ test('an owner adds an AWS connection and gets read-only setup steps', async ({ 
   await expect(page.getByTestId('connections')).toContainText(name);
 
   // As a Viewer in Globex, alice can look but not add.
-  await page.getByLabel('Organisation').selectOption({ label: 'Globex' });
-  await expect(page.getByTestId('active-role')).toHaveText('Viewer');
+  await switchTo(page, 'Globex', 'Viewer');
   await page.goto('/connections');
   await expect(page.getByRole('heading', { level: 1, name: 'Cloud connections' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Add connection' })).toHaveCount(0);
   await expect(page.getByText(name)).toHaveCount(0);
 
   // Back in Acme, delete it.
-  await page.getByLabel('Organisation').selectOption({ label: 'Acme Corp' });
-  await expect(page.getByTestId('active-role')).toHaveText('Owner');
+  await switchTo(page, 'Acme Corp', 'Owner');
   await page.goto('/connections');
   await page.getByRole('link', { name }).click();
   await page.getByRole('button', { name: 'Delete connection' }).click();
