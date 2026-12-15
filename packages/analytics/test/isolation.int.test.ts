@@ -1,59 +1,48 @@
-import { type ClickHouseClient, createClient } from '@clickhouse/client';
 import { Redis } from 'ioredis';
 import { GenericContainer, type StartedTestContainer, Wait } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runAnalyticsMigrations } from '../src/migrate.js';
 import { TenantCache } from '../src/tenant-cache.js';
 import { runTenantQuery } from '../src/tenant-query.js';
+import { startClickHouse, type TestClickHouse } from './clickhouse.js';
 
 const A = 'a0000000-0000-4000-8000-00000000000a';
 const B = 'b0000000-0000-4000-8000-00000000000b';
+const CONNECTION = 'c0000000-0000-4000-8000-00000000000c';
 
-let clickhouse: StartedTestContainer;
+let clickhouse: TestClickHouse;
 let redisContainer: StartedTestContainer;
-let ch: ClickHouseClient;
 let redis: Redis;
 
 beforeAll(async () => {
   [clickhouse, redisContainer] = await Promise.all([
-    new GenericContainer('clickhouse/clickhouse-server:26.8.64.6-alpine')
-      .withEnvironment({
-        CLICKHOUSE_DB: 'finops',
-        CLICKHOUSE_USER: 'finops',
-        CLICKHOUSE_PASSWORD: 'test-password',
-      })
-      .withExposedPorts(8123)
-      .withWaitStrategy(Wait.forHttp('/ping', 8123).forStatusCode(200))
-      .start(),
+    startClickHouse(),
     new GenericContainer('redis:8.12.2-alpine')
       .withExposedPorts(6379)
       .withWaitStrategy(Wait.forLogMessage('Ready to accept connections'))
       .start(),
   ]);
-  ch = createClient({
-    url: `http://${clickhouse.getHost()}:${clickhouse.getMappedPort(8123)}`,
-    database: 'finops',
-    username: 'finops',
-    password: 'test-password',
-  });
   redis = new Redis(redisContainer.getMappedPort(6379), redisContainer.getHost());
-
-  expect(await runAnalyticsMigrations(ch)).toEqual(['0001_cost_daily.sql']);
-  expect(await runAnalyticsMigrations(ch)).toEqual([]); // idempotent
+  expect(await runAnalyticsMigrations(clickhouse.admin)).toEqual([]); // idempotent
 
   const row = (tenant: string, service: string, cost: number) => ({
     tenant_id: tenant,
     charge_date: '2026-11-15',
+    connection_id: CONNECTION,
+    billing_period_start: '2026-11-01',
     provider_name: 'aws',
     billing_account_id: tenant === A ? '111111111111' : '222222222222',
     sub_account_id: '',
     service_name: service,
+    service_category: 'Compute',
     region_id: 'eu-west-1',
+    charge_category: 'Usage',
     billing_currency: 'USD',
     billed_cost: cost,
     effective_cost: cost,
+    list_cost: cost,
   });
-  await ch.insert({
+  await clickhouse.ingest.insert({
     table: 'cost_daily',
     format: 'JSONEachRow',
     values: [row(A, 'Amazon EC2', 100.5), row(A, 'Amazon S3', 20), row(B, 'Amazon EC2', 9999)],
@@ -61,14 +50,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await ch.close();
   redis.disconnect();
-  await Promise.all([clickhouse.stop(), redisContainer.stop()]);
+  await Promise.all([clickhouse.close(), redisContainer.stop()]);
 });
 
 describe('ClickHouse tenant isolation', () => {
   const query = (tenantId: string) =>
-    runTenantQuery(ch, {
+    runTenantQuery(clickhouse.reader, {
       tenantId,
       table: 'cost_daily',
       groupBy: ['billing_account_id', 'service_name'],
@@ -85,7 +73,7 @@ describe('ClickHouse tenant isolation', () => {
   });
 
   it('cannot widen the scope through filter values', async () => {
-    const rows = await runTenantQuery(ch, {
+    const rows = await runTenantQuery(clickhouse.reader, {
       tenantId: A,
       table: 'cost_daily',
       groupBy: ['billing_account_id'],
@@ -95,6 +83,39 @@ describe('ClickHouse tenant isolation', () => {
       filters: { billing_account_id: ['222222222222', "' OR 1=1 OR '"] },
     });
     expect(rows).toEqual([]);
+  });
+
+  // Defence in depth: even SQL that forgets the tenant filter only sees the tenant in the setting.
+  it('row policies hide other tenants from hand-written reader SQL', async () => {
+    const result = await clickhouse.reader.query({
+      query: 'SELECT DISTINCT tenant_id FROM cost_daily',
+      format: 'JSONEachRow',
+      clickhouse_settings: { SQL_tenant_id: A },
+    });
+    expect(await result.json()).toEqual([{ tenant_id: A }]);
+  });
+
+  it('a reader query without a tenant fails instead of returning every tenant', async () => {
+    await expect(
+      clickhouse.reader.query({ query: 'SELECT count() FROM cost_daily', format: 'JSONEachRow' }),
+    ).rejects.toThrow(/SQL_tenant_id/);
+  });
+
+  it('the reader cannot write or delete', async () => {
+    await expect(
+      clickhouse.reader.command({
+        query: `DELETE FROM cost_daily WHERE tenant_id = '${B}'`,
+        clickhouse_settings: { SQL_tenant_id: A },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      clickhouse.reader.insert({
+        table: 'cost_daily',
+        format: 'JSONEachRow',
+        values: [{ tenant_id: A }],
+        clickhouse_settings: { SQL_tenant_id: A },
+      }),
+    ).rejects.toThrow();
   });
 });
 

@@ -19,6 +19,10 @@ describe('buildTenantQuery', () => {
     expect(query).not.toContain(TENANT);
   });
 
+  it('scopes the query to the tenant for the reader row policies', () => {
+    expect(buildTenantQuery(base).clickhouse_settings).toEqual({ SQL_tenant_id: TENANT });
+  });
+
   it('binds filter values instead of inlining them', () => {
     const evil = "x') OR 1=1 --";
     const { query, query_params } = buildTenantQuery({

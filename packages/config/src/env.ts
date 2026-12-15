@@ -19,8 +19,9 @@ export const apiEnvSchema = baseEnvSchema.extend({
   DATABASE_APP_URL: z.url(),
   CLICKHOUSE_URL: z.url(),
   CLICKHOUSE_DB: z.string().min(1),
-  CLICKHOUSE_USER: z.string().min(1),
-  CLICKHOUSE_PASSWORD: z.string().min(1),
+  // Read-only user; row policies limit every query to one tenant (ADR-020).
+  CLICKHOUSE_READER_USER: z.string().min(1).default('finops_reader'),
+  CLICKHOUSE_READER_PASSWORD: z.string().min(1),
   REDIS_URL: z.url(),
   OIDC_ISSUER_URL: z.url(),
   OIDC_API_AUDIENCE: z.string().min(1),
@@ -49,12 +50,29 @@ export const webEnvSchema = baseEnvSchema.extend({
 export const workerEnvSchema = baseEnvSchema.extend({
   REDIS_URL: z.url(),
   WORKER_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).default(30_000),
+  /** finops_worker: reads connections of every tenant, records ingestion runs (ADR-020). */
+  DATABASE_WORKER_URL: z.url(),
+  CLICKHOUSE_URL: z.url(),
+  CLICKHOUSE_DB: z.string().min(1),
+  CLICKHOUSE_INGEST_USER: z.string().min(1).default('finops_ingest'),
+  CLICKHOUSE_INGEST_PASSWORD: z.string().min(1),
+  /** `sample`: generated development data (ADR-017/020); `cloud`: the customer's real exports. */
+  INGESTION_SOURCE: z.enum(['sample', 'cloud']).default('sample'),
+  INGESTION_INTERVAL_HOURS: z.coerce.number().int().min(1).max(24).default(6),
+  /** Raw billing files as downloaded; relative paths resolve from the workspace root. */
+  RAW_STORE_DIR: z.string().min(1).default('.data/raw'),
+  /** ECB daily reference rates (CSV). Public data; no credentials. */
+  ECB_RATES_URL: z
+    .url()
+    .default('https://data-api.ecb.europa.eu/service/data/EXR/D..EUR.SP00.A?format=csvdata'),
 });
 
 /** Migrations and seeding run as the database owner (DATABASE_URL), never as the app role. */
 export const dbAdminEnvSchema = baseEnvSchema.extend({
   DATABASE_URL: z.url(),
   OIDC_ISSUER_URL: z.url(),
+  /** Local dev and CI: `pnpm db:seed` lets finops_worker log in with this password. */
+  POSTGRES_WORKER_PASSWORD: optionalString,
 });
 
 export type BaseEnv = z.infer<typeof baseEnvSchema>;

@@ -85,8 +85,9 @@ export class InfraModule {
           useFactory: () =>
             createClient({
               url: env.CLICKHOUSE_URL,
-              username: env.CLICKHOUSE_USER,
-              password: env.CLICKHOUSE_PASSWORD,
+              // Read-only user; row policies need SQL_tenant_id on every tenant query (ADR-020).
+              username: env.CLICKHOUSE_READER_USER,
+              password: env.CLICKHOUSE_READER_PASSWORD,
               database: env.CLICKHOUSE_DB,
               request_timeout: 5_000,
             }),

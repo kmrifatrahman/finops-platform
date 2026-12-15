@@ -1,6 +1,9 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
+  date,
   index,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -126,5 +129,54 @@ export const cloudConnections = pgTable(
   (t) => [
     uniqueIndex('cloud_connections_tenant_name_uq').on(t.tenantId, t.name),
     index('cloud_connections_tenant_idx').on(t.tenantId, t.createdAt),
+  ],
+);
+
+export const ingestionTrigger = pgEnum('ingestion_trigger', ['schedule', 'manual']);
+export const ingestionSource = pgEnum('ingestion_source', ['sample', 'cloud']);
+export const ingestionStatus = pgEnum('ingestion_status', [
+  'queued',
+  'running',
+  'succeeded',
+  'failed',
+]);
+
+/**
+ * One sync of a connection (one or more billing periods). Members of the tenant can read runs;
+ * Owners/Admins request manual runs; the worker (finops_worker role) records progress. At most one
+ * run per connection is queued or running at a time (partial unique index).
+ */
+export const ingestionRuns = pgTable(
+  'ingestion_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => cloudConnections.id, { onDelete: 'cascade' }),
+    trigger: ingestionTrigger('trigger').notNull(),
+    /** Set by the worker when the run starts: real cloud data or development sample data. */
+    source: ingestionSource('source'),
+    status: ingestionStatus('status').notNull().default('queued'),
+    /** First day of each billing month loaded (YYYY-MM-DD). */
+    periods: date('periods', { mode: 'string' })
+      .array()
+      .notNull()
+      .default(sql`'{}'::date[]`),
+    rowsLoaded: bigint('rows_loaded', { mode: 'number' }).notNull().default(0),
+    attempts: integer('attempts').notNull().default(0),
+    error: text('error'),
+    requestedBy: uuid('requested_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('ingestion_runs_connection_idx').on(t.connectionId, t.createdAt),
+    uniqueIndex('ingestion_runs_one_active_uq')
+      .on(t.connectionId)
+      .where(sql`status in ('queued', 'running')`),
   ],
 );

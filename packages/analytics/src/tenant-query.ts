@@ -4,23 +4,29 @@ import { z } from 'zod';
 /**
  * Every ClickHouse read goes through here. Callers choose only allow-listed identifiers; every value
  * is a bound parameter; and the tenant filter is always the first predicate, so no code path can
- * build a query that spans tenants.
+ * build a query that spans tenants. The API also connects as the reader user, whose row policies
+ * only return rows of the tenant in the SQL_tenant_id setting (ADR-020), so isolation holds in the
+ * database too.
  */
 export const TABLES = {
   cost_daily: {
     dateColumn: 'charge_date',
     dimensions: [
       'charge_date',
+      'connection_id',
       'provider_name',
       'billing_account_id',
       'sub_account_id',
       'service_name',
+      'service_category',
       'region_id',
+      'charge_category',
       'billing_currency',
     ],
     measures: {
       billed_cost: 'sum(billed_cost)',
       effective_cost: 'sum(effective_cost)',
+      list_cost: 'sum(list_cost)',
     },
   },
 } as const satisfies Record<
@@ -52,6 +58,13 @@ const isoDate = z.iso.date();
 export interface BuiltQuery {
   query: string;
   query_params: Record<string, unknown>;
+  /** Read by the reader user's row policies. */
+  clickhouse_settings: { SQL_tenant_id: string };
+}
+
+/** Settings that scope a reader-user query to one tenant. */
+export function tenantSettings(tenantId: string): { SQL_tenant_id: string } {
+  return { SQL_tenant_id: z.uuid().parse(tenantId) };
 }
 
 export function buildTenantQuery<T extends TableName>(q: TenantQuery<T>): BuiltQuery {
@@ -96,6 +109,7 @@ export function buildTenantQuery<T extends TableName>(q: TenantQuery<T>): BuiltQ
       .filter(Boolean)
       .join('\n'),
     query_params: params,
+    clickhouse_settings: tenantSettings(tenantId),
   };
 }
 

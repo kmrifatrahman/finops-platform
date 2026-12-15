@@ -3,10 +3,11 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import pg from 'pg';
 import { runMigrations } from './scripts/migrate.js';
-import { seedDevData } from './scripts/seed.js';
+import { enableWorkerLogin, seedDevData } from './scripts/seed.js';
 
 export const TEST_ISSUER = 'http://keycloak.test/realms/finops';
 const APP_PASSWORD = 'app-test-password';
+const WORKER_PASSWORD = 'worker-test-password';
 
 export interface TestDatabase {
   container: StartedPostgreSqlContainer;
@@ -14,6 +15,8 @@ export interface TestDatabase {
   adminUrl: string;
   /** finops_app connection (RLS applies). */
   appUrl: string;
+  /** finops_worker connection (cross-tenant ingestion role, column-limited). */
+  workerUrl: string;
   stop: () => Promise<void>;
 }
 
@@ -32,14 +35,19 @@ export async function startTestDatabase(): Promise<TestDatabase> {
   await admin.query('GRANT CONNECT ON DATABASE finops TO finops_app');
   await admin.end();
   await seedDevData(adminUrl, TEST_ISSUER);
+  await enableWorkerLogin(adminUrl, WORKER_PASSWORD);
 
-  const url = new URL(adminUrl);
-  url.username = 'finops_app';
-  url.password = APP_PASSWORD;
+  const as = (username: string, password: string) => {
+    const url = new URL(adminUrl);
+    url.username = username;
+    url.password = password;
+    return url.toString();
+  };
   return {
     container,
     adminUrl,
-    appUrl: url.toString(),
+    appUrl: as('finops_app', APP_PASSWORD),
+    workerUrl: as('finops_worker', WORKER_PASSWORD),
     stop: async () => {
       await container.stop();
     },

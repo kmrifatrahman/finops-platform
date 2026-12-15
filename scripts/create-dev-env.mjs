@@ -14,11 +14,13 @@ const secret = () => randomBytes(24).toString('base64url');
 const values = {
   POSTGRES_PASSWORD: secret(),
   POSTGRES_APP_PASSWORD: secret(),
+  POSTGRES_WORKER_PASSWORD: secret(),
   REDIS_PASSWORD: secret(),
 };
 const urlPasswords = {
   DATABASE_URL: 'POSTGRES_PASSWORD',
   DATABASE_APP_URL: 'POSTGRES_APP_PASSWORD',
+  DATABASE_WORKER_URL: 'POSTGRES_WORKER_PASSWORD',
   REDIS_URL: 'REDIS_PASSWORD',
 };
 

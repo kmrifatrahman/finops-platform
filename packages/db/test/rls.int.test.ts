@@ -7,6 +7,7 @@ import {
   createDb,
   createTenant,
   type Db,
+  ingestionRuns,
   DEV_TENANTS,
   DEV_USERS,
   memberships,
@@ -275,5 +276,131 @@ describe('cloud connections', () => {
         .returning({ name: cloudConnections.name }),
     );
     expect(renamed).toEqual([{ name: 'acme-production' }]);
+  });
+});
+
+describe('ingestion runs and the worker role', () => {
+  let adminPool: pg.Pool;
+  let workerPool: pg.Pool;
+  let worker: Db;
+  let acmeConn: string;
+  let globexConn: string;
+
+  beforeAll(async () => {
+    adminPool = new pg.Pool({ connectionString: database.adminUrl, max: 1 });
+    workerPool = new pg.Pool({ connectionString: database.workerUrl, max: 1 });
+    worker = createDb(workerPool);
+    const ids = await createDb(adminPool)
+      .select({ id: cloudConnections.id, tenantId: cloudConnections.tenantId })
+      .from(cloudConnections);
+    acmeConn = ids.find((r) => r.tenantId === ACME)?.id ?? '';
+    globexConn = ids.find((r) => r.tenantId === GLOBEX)?.id ?? '';
+    expect(acmeConn && globexConn).toBeTruthy();
+  });
+
+  afterAll(async () => {
+    await Promise.all([adminPool.end(), workerPool.end()]);
+  });
+
+  const manual = (tenantId: string, connectionId: string, requestedBy: string) => ({
+    tenantId,
+    connectionId,
+    trigger: 'manual' as const,
+    requestedBy,
+  });
+
+  it('lets owners and admins request a manual run for their own connections only', async () => {
+    await withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+      tx.insert(ingestionRuns).values(manual(ACME, acmeConn, alice)),
+    );
+    const denied = [
+      // viewer
+      withContext(db, { userId: alice, tenantId: GLOBEX }, (tx) =>
+        tx.insert(ingestionRuns).values(manual(GLOBEX, globexConn, alice)),
+      ),
+      // another tenant's connection under my tenant
+      withContext(db, { userId: bob, tenantId: GLOBEX }, (tx) =>
+        tx.insert(ingestionRuns).values(manual(GLOBEX, acmeConn, bob)),
+      ),
+      // the app may not pretend to be the scheduler or mark runs finished
+      withContext(db, { userId: bob, tenantId: GLOBEX }, (tx) =>
+        tx
+          .insert(ingestionRuns)
+          .values({ ...manual(GLOBEX, globexConn, bob), trigger: 'schedule' }),
+      ),
+      withContext(db, { userId: bob, tenantId: GLOBEX }, (tx) =>
+        tx
+          .insert(ingestionRuns)
+          .values({ ...manual(GLOBEX, globexConn, bob), status: 'succeeded' }),
+      ),
+    ];
+    for (const attempt of denied) {
+      await expect(attempt).rejects.toMatchObject(pgError('42501', /row-level security/));
+    }
+  });
+
+  it('allows only one queued or running run per connection', async () => {
+    await expect(
+      withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+        tx.insert(ingestionRuns).values(manual(ACME, acmeConn, alice)),
+      ),
+    ).rejects.toMatchObject(pgError('23505'));
+  });
+
+  it('shows runs only inside the current tenant, and the app cannot change them', async () => {
+    const visible = (userId: string, tenantId: string) =>
+      withContext(db, { userId, tenantId }, (tx) =>
+        tx.select({ id: ingestionRuns.id }).from(ingestionRuns),
+      );
+    expect(await visible(alice, ACME)).toHaveLength(1);
+    expect(await visible(bob, ACME)).toHaveLength(0);
+    expect(await visible(bob, GLOBEX)).toHaveLength(0);
+    await expect(
+      withContext(db, { userId: alice, tenantId: ACME }, (tx) =>
+        tx.update(ingestionRuns).set({ status: 'succeeded' }),
+      ),
+    ).rejects.toMatchObject(pgError('42501', /permission denied/));
+  });
+
+  it("the worker reads every tenant's connections and records progress", async () => {
+    const connections = await worker.select({ id: cloudConnections.id }).from(cloudConnections);
+    expect(connections.map((c) => c.id).sort()).toEqual([acmeConn, globexConn].sort());
+
+    await worker.insert(ingestionRuns).values({
+      tenantId: GLOBEX,
+      connectionId: globexConn,
+      trigger: 'schedule',
+    });
+    const updated = await worker
+      .update(ingestionRuns)
+      .set({ status: 'succeeded', source: 'sample', rowsLoaded: 42, periods: ['2026-11-01'] })
+      .where(eq(ingestionRuns.connectionId, globexConn))
+      .returning({ rows: ingestionRuns.rowsLoaded });
+    expect(updated).toEqual([{ rows: 42 }]);
+    await worker
+      .update(cloudConnections)
+      .set({ lastSyncAt: new Date(), status: 'healthy' })
+      .where(eq(cloudConnections.id, globexConn));
+  });
+
+  it('the worker cannot change connection settings, fake manual runs or read people', async () => {
+    await expect(
+      worker.update(cloudConnections).set({ config: {} }).where(eq(cloudConnections.id, acmeConn)),
+    ).rejects.toMatchObject(pgError('42501', /permission denied/));
+    await expect(
+      worker.insert(ingestionRuns).values(manual(ACME, acmeConn, alice)),
+    ).rejects.toMatchObject(pgError('42501', /row-level security/));
+    await expect(
+      worker.insert(ingestionRuns).values({
+        tenantId: GLOBEX,
+        connectionId: acmeConn,
+        trigger: 'schedule',
+      }),
+    ).rejects.toMatchObject(pgError('42501', /row-level security/));
+    for (const table of [users, tenants, memberships, auditLog]) {
+      await expect(worker.select().from(table)).rejects.toMatchObject(
+        pgError('42501', /permission denied/),
+      );
+    }
   });
 });
