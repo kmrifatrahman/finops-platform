@@ -61,4 +61,29 @@ describe('LocalDiskRawStore', () => {
       expect(() => rawKeyPath({ ...key, fileName })).toThrow(/Invalid raw file key/);
     },
   );
+
+  it("removes one connection's files and leaves other connections alone", async () => {
+    const store = new LocalDiskRawStore(dir);
+    const other = { ...key, connectionId: 'c0000000-0000-4000-8000-0000000000a2' };
+    await store.put(key, Readable.from(['a']));
+    await store.put({ ...key, billingPeriodStart: '2026-10-01' }, Readable.from(['b']));
+    await store.put(other, Readable.from(['c']));
+
+    await store.removeConnection(key);
+
+    const connections = await readdir(join(dir, 'tenants', key.tenantId, 'connections'));
+    expect(connections).toEqual([other.connectionId]);
+    expect(await text(store.open(other))).toBe('c');
+    await store.removeConnection(key); // already gone: fine
+  });
+
+  it('refuses ids that would reach outside the connection folder', async () => {
+    const store = new LocalDiskRawStore(dir);
+    await expect(
+      store.removeConnection({ tenantId: key.tenantId, connectionId: '..' }),
+    ).rejects.toThrow(/Invalid raw file key segment/);
+    await expect(
+      store.removeConnection({ tenantId: '', connectionId: key.connectionId }),
+    ).rejects.toThrow();
+  });
 });

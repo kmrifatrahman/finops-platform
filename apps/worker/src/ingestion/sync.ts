@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type Readable } from 'node:stream';
-import { type BillingSource } from '@finops/connectors';
+import { BillingSourceError, type BillingSource } from '@finops/connectors';
 import { type Logger } from 'pino';
 import { errorMessage } from '../error-message.js';
 import { periodsToSync } from './periods.js';
@@ -48,9 +48,24 @@ export interface SyncAttempt {
 
 export type SyncResult =
   | { status: 'skipped'; reason: string }
+  | { status: 'cancelled'; reason: string }
   | { status: 'succeeded'; periods: string[]; rowsLoaded: number };
 
 const MAX_ERROR_LENGTH = 500;
+
+/** Shown to the customer for any failure that is not theirs to fix; the detail goes to our logs. */
+export const INTERNAL_FAILURE_MESSAGE =
+  'A temporary problem on our side stopped this sync. It will be retried automatically; no action is needed.';
+
+/** What the app shows for a failure: the source's own plain message, or the generic one. */
+export function userFacingError(error: unknown): string {
+  return error instanceof BillingSourceError
+    ? error.userMessage.slice(0, MAX_ERROR_LENGTH)
+    : INTERNAL_FAILURE_MESSAGE;
+}
+
+/** Thrown inside the sync when the connection was deleted meanwhile; ends the run quietly. */
+class ConnectionDeleted extends Error {}
 
 /**
  * Syncs one connection: for each billing month, fetch the files, keep the raw copy, load them under
@@ -92,6 +107,9 @@ export async function syncConnection(deps: SyncDeps, attempt: SyncAttempt): Prom
             body: rawStore.open(key),
           });
         }
+        // Deleted while we were loading: drop this load instead of making it current. Anything that
+        // still slips through is removed by the purge of the deleted connection (ADR-020).
+        if (!(await repo.connectionExists(connection.id))) throw new ConnectionDeleted();
         rowsLoaded += await loader.finalize(slice, loadId);
       } catch (error) {
         await loader.discard(slice, loadId).catch(() => undefined);
@@ -107,16 +125,42 @@ export async function syncConnection(deps: SyncDeps, attempt: SyncAttempt): Prom
     );
     return { status: 'succeeded', periods, rowsLoaded };
   } catch (error) {
-    const message = errorMessage(error).slice(0, MAX_ERROR_LENGTH);
+    if (error instanceof ConnectionDeleted) {
+      logger.info(
+        { runId: attempt.runId, connectionId: connection.id },
+        'connection deleted during sync; load discarded',
+      );
+      return { status: 'cancelled', reason: 'connection deleted' };
+    }
+    const shown = userFacingError(error);
     if (attempt.attempt >= attempt.maxAttempts) {
-      await repo.markFailed(attempt.runId, connection.id, message);
+      await repo.markFailed(attempt.runId, connection.id, shown);
     } else {
-      await repo.markRetrying(attempt.runId, message);
+      await repo.markRetrying(attempt.runId, shown);
     }
     logger.warn(
-      { runId: attempt.runId, connectionId: connection.id, attempt: attempt.attempt, err: message },
+      {
+        runId: attempt.runId,
+        connectionId: connection.id,
+        attempt: attempt.attempt,
+        err: errorMessage(error).slice(0, MAX_ERROR_LENGTH),
+      },
       'connection sync failed',
     );
     throw error;
+  }
+}
+
+/**
+ * Called when the queue fails a sync job for good. Usually our own last attempt already marked the
+ * run failed; but when the worker died mid-job repeatedly, BullMQ fails the job as "stalled"
+ * without running our code, which would leave the run `running` (button disabled) for hours.
+ */
+export async function onSyncJobGaveUp(
+  deps: { repo: Pick<IngestionRepository, 'failRunIfActive'>; logger: Pick<Logger, 'warn'> },
+  job: { runId: string; reason: string },
+): Promise<void> {
+  if (await deps.repo.failRunIfActive(job.runId, INTERNAL_FAILURE_MESSAGE)) {
+    deps.logger.warn({ runId: job.runId, err: job.reason }, 'sync abandoned by the queue');
   }
 }

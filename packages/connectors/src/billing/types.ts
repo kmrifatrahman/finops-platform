@@ -30,3 +30,18 @@ export interface BillingSource {
   /** The files for one billing month (first day, YYYY-MM-01) as the provider currently has them. */
   listFiles(connection: SourceConnection, billingPeriodStart: string): Promise<BillingFile[]>;
 }
+
+/**
+ * A failure the customer can act on (missing permission, export not found, ...). `userMessage` is
+ * shown in the app, so it must be plain language and never contain secrets or internal details;
+ * every other error is shown as a generic "problem on our side" message (ADR-020).
+ */
+export class BillingSourceError extends Error {
+  constructor(
+    readonly userMessage: string,
+    options?: { cause?: unknown },
+  ) {
+    super(userMessage, options);
+    this.name = 'BillingSourceError';
+  }
+}

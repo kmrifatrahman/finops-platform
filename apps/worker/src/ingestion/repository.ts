@@ -1,5 +1,5 @@
-import { cloudConnections, type Db, ingestionRuns } from '@finops/db';
-import { and, eq, inArray, lt, ne, sql } from 'drizzle-orm';
+import { cloudConnections, connectionPurges, type Db, ingestionRuns } from '@finops/db';
+import { and, asc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import { type SourceConnection } from '@finops/connectors';
 
 /** Postgres access for ingestion, as the finops_worker role (ADR-020). */
@@ -21,7 +21,13 @@ export interface IngestionRepository {
   markRetrying(runId: string, error: string): Promise<void>;
   markSucceeded(runId: string, periods: string[], rowsLoaded: number): Promise<void>;
   markFailed(runId: string, connectionId: string, error: string): Promise<void>;
+  /** Fails a run that is still queued or running (the queue gave up on it without our handler). */
+  failRunIfActive(runId: string, error: string): Promise<boolean>;
   markConnectionSynced(connectionId: string): Promise<void>;
+  connectionExists(connectionId: string): Promise<boolean>;
+  /** Connections recorded as deleted whose analytics data is not yet removed, oldest first. */
+  pendingPurges(limit: number): Promise<{ connectionId: string; tenantId: string }[]>;
+  markPurged(connectionId: string): Promise<void>;
 }
 
 export function createIngestionRepository(db: Db): IngestionRepository {
@@ -132,6 +138,48 @@ export function createIngestionRepository(db: Db): IngestionRepository {
         .update(cloudConnections)
         .set({ status: 'error', lastError: error, updatedAt: new Date() })
         .where(eq(cloudConnections.id, connectionId));
+    },
+
+    async connectionExists(connectionId) {
+      const rows = await db
+        .select({ id: cloudConnections.id })
+        .from(cloudConnections)
+        .where(eq(cloudConnections.id, connectionId));
+      return rows.length > 0;
+    },
+
+    pendingPurges: (limit) =>
+      db
+        .select({
+          connectionId: connectionPurges.connectionId,
+          tenantId: connectionPurges.tenantId,
+        })
+        .from(connectionPurges)
+        .where(isNull(connectionPurges.purgedAt))
+        .orderBy(asc(connectionPurges.deletedAt))
+        .limit(limit),
+
+    async markPurged(connectionId) {
+      await db
+        .update(connectionPurges)
+        .set({ purgedAt: new Date() })
+        .where(eq(connectionPurges.connectionId, connectionId));
+    },
+
+    async failRunIfActive(runId, error) {
+      const [row] = await db
+        .update(ingestionRuns)
+        .set({ status: 'failed', error, finishedAt: new Date() })
+        .where(
+          and(eq(ingestionRuns.id, runId), inArray(ingestionRuns.status, ['queued', 'running'])),
+        )
+        .returning({ connectionId: ingestionRuns.connectionId });
+      if (!row) return false;
+      await db
+        .update(cloudConnections)
+        .set({ status: 'error', lastError: error, updatedAt: new Date() })
+        .where(eq(cloudConnections.id, row.connectionId));
+      return true;
     },
 
     async markConnectionSynced(connectionId) {

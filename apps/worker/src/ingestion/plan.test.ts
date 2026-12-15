@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { planIngestion } from './plan.js';
+import { planIngestion, recoverRuns } from './plan.js';
 import { type IngestionRepository } from './repository.js';
 
 describe('planIngestion', () => {
@@ -39,5 +39,27 @@ describe('planIngestion', () => {
       tenantId: 't2',
       connectionId: 'c-free',
     });
+  });
+});
+
+describe('recoverRuns', () => {
+  // Regression: a run recorded while Redis was unreachable waited for the 6-hourly plan (15 Dec).
+  it('re-enqueues runs left queued and abandons stuck ones, without creating new runs', async () => {
+    const repo = {
+      failStaleRuns: vi.fn().mockResolvedValue(0),
+      queuedRuns: vi.fn().mockResolvedValue([{ id: 'r-lost', tenantId: 't1', connectionId: 'c1' }]),
+      activeConnections: vi.fn(),
+      createScheduledRun: vi.fn(),
+    };
+    const enqueue = vi.fn().mockResolvedValue(undefined);
+    const result = await recoverRuns({
+      repo: repo as unknown as IngestionRepository,
+      enqueue,
+      now: () => new Date('2026-12-15T10:00:00Z'),
+    });
+    expect(result).toEqual({ requeued: 1, stale: 0 });
+    expect(enqueue).toHaveBeenCalledWith({ runId: 'r-lost', tenantId: 't1', connectionId: 'c1' });
+    expect(repo.activeConnections).not.toHaveBeenCalled();
+    expect(repo.createScheduledRun).not.toHaveBeenCalled();
   });
 });

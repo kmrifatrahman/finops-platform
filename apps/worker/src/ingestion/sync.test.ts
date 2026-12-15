@@ -1,9 +1,9 @@
 import { Readable } from 'node:stream';
-import { type BillingFile, type BillingSource } from '@finops/connectors';
+import { BillingSourceError, type BillingFile, type BillingSource } from '@finops/connectors';
 import { describe, expect, it, vi } from 'vitest';
 import { type RawKey, type RawStore } from './raw-store.js';
 import { type IngestionRepository, type RunWithConnection } from './repository.js';
-import { type Loader, syncConnection } from './sync.js';
+import { INTERNAL_FAILURE_MESSAGE, type Loader, onSyncJobGaveUp, syncConnection } from './sync.js';
 
 const RUN = 'e0000000-0000-4000-8000-000000000001';
 const now = () => new Date('2026-12-15T10:00:00Z');
@@ -14,6 +14,9 @@ function setup(
     lastSyncAt?: Date | null;
     files?: (period: string) => BillingFile[];
     failLoadFor?: string;
+    loadError?: Error;
+    /** The connection disappears after this many existence checks. */
+    deletedAfterChecks?: number;
   } = {},
 ) {
   const found: RunWithConnection = {
@@ -34,7 +37,12 @@ function setup(
     markSucceeded: vi.fn().mockResolvedValue(undefined),
     markFailed: vi.fn().mockResolvedValue(undefined),
     markConnectionSynced: vi.fn().mockResolvedValue(undefined),
+    connectionExists: vi.fn(() => {
+      checks += 1;
+      return Promise.resolve(checks <= (options.deletedAfterChecks ?? Infinity));
+    }),
   };
+  let checks = 0;
   const files =
     options.files ??
     ((period: string) => [
@@ -51,11 +59,12 @@ function setup(
       return Promise.resolve();
     }),
     open: vi.fn(() => Readable.from(['raw'])),
+    removeConnection: vi.fn().mockResolvedValue(undefined),
   };
   const loader: Loader = {
     load: vi.fn((input: Parameters<Loader['load']>[0]) =>
       input.billingPeriodStart === options.failLoadFor
-        ? Promise.reject(new Error('Cannot parse decimal'))
+        ? Promise.reject(options.loadError ?? new Error('Cannot parse decimal'))
         : Promise.resolve(),
     ),
     finalize: vi.fn().mockResolvedValue(100),
@@ -126,7 +135,12 @@ describe('syncConnection', () => {
     const t = setup({ failLoadFor: '2026-11-01' });
     await expect(syncConnection(t.deps, attempt(1))).rejects.toThrow('Cannot parse decimal');
     expect(t.loader.discard).toHaveBeenCalledTimes(1);
-    expect(t.repo.markRetrying).toHaveBeenCalledWith(RUN, 'Cannot parse decimal');
+    // The customer sees a plain message; the technical detail goes to our log only.
+    expect(t.repo.markRetrying).toHaveBeenCalledWith(RUN, INTERNAL_FAILURE_MESSAGE);
+    expect(t.deps.logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: 'Cannot parse decimal' }),
+      'connection sync failed',
+    );
     expect(t.repo.markFailed).not.toHaveBeenCalled();
     expect(t.repo.markSucceeded).not.toHaveBeenCalled();
     expect(t.invalidateTenant).not.toHaveBeenCalled();
@@ -138,7 +152,69 @@ describe('syncConnection', () => {
     expect(t.repo.markFailed).toHaveBeenCalledWith(
       RUN,
       'c0000000-0000-4000-8000-0000000000a1',
-      'Cannot parse decimal',
+      INTERNAL_FAILURE_MESSAGE,
     );
+  });
+
+  it('never shows raw infrastructure errors such as ECONNREFUSED to the customer', async () => {
+    const refused = Object.assign(new Error(''), { code: 'ECONNREFUSED' });
+    const t = setup({ failLoadFor: '2026-10-01', loadError: refused });
+    await expect(syncConnection(t.deps, attempt(3))).rejects.toBe(refused);
+    const shown: unknown = vi.mocked(t.repo.markFailed).mock.calls[0]?.[2];
+    expect(shown).toBe(INTERNAL_FAILURE_MESSAGE);
+    expect(shown).not.toMatch(/ECONN|ClickHouse|socket/i);
+  });
+
+  it("shows the source's own plain message when the customer can fix it", async () => {
+    const t = setup({
+      failLoadFor: '2026-10-01',
+      loadError: new BillingSourceError('CloudOpt cannot read the export bucket acme-cur.'),
+    });
+    await expect(syncConnection(t.deps, attempt(3))).rejects.toThrow();
+    expect(t.repo.markFailed).toHaveBeenCalledWith(
+      RUN,
+      'c0000000-0000-4000-8000-0000000000a1',
+      'CloudOpt cannot read the export bucket acme-cur.',
+    );
+  });
+
+  // Regression: a connection deleted mid-sync kept receiving data (found in the live check, 15 Dec).
+  it('a connection deleted during the sync: discards the load and stops without retrying', async () => {
+    const t = setup({ deletedAfterChecks: 1 }); // first month finalised, then the connection is gone
+    expect(await syncConnection(t.deps, attempt())).toEqual({
+      status: 'cancelled',
+      reason: 'connection deleted',
+    });
+    expect(t.loader.finalize).toHaveBeenCalledTimes(1);
+    expect(t.loader.discard).toHaveBeenCalledTimes(1);
+    expect(t.source.listFiles).toHaveBeenCalledTimes(2); // stopped at the second month
+    expect(t.repo.markSucceeded).not.toHaveBeenCalled();
+    expect(t.repo.markRetrying).not.toHaveBeenCalled();
+    expect(t.repo.markFailed).not.toHaveBeenCalled();
+    expect(t.repo.markConnectionSynced).not.toHaveBeenCalled();
+  });
+});
+
+describe('onSyncJobGaveUp', () => {
+  // Regression: jobs failed as "stalled" (worker restarting mid-sync) left runs `running` (15 Dec).
+  it('fails a run the queue gave up on, with the plain message', async () => {
+    const repo = { failRunIfActive: vi.fn().mockResolvedValue(true) };
+    const logger = { warn: vi.fn() };
+    await onSyncJobGaveUp(
+      { repo, logger },
+      { runId: RUN, reason: 'job stalled more than allowable limit' },
+    );
+    expect(repo.failRunIfActive).toHaveBeenCalledWith(RUN, INTERNAL_FAILURE_MESSAGE);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { runId: RUN, err: 'job stalled more than allowable limit' },
+      'sync abandoned by the queue',
+    );
+  });
+
+  it('is silent when the run had already finished', async () => {
+    const repo = { failRunIfActive: vi.fn().mockResolvedValue(false) };
+    const logger = { warn: vi.fn() };
+    await onSyncJobGaveUp({ repo, logger }, { runId: RUN, reason: 'x' });
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 });

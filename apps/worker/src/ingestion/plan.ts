@@ -13,16 +13,29 @@ const STALE_RUNNING_MS = 2 * 60 * 60 * 1000;
 const QUEUED_GRACE_MS = 2 * 60 * 1000;
 
 /**
+ * Every few minutes: abandon runs stuck in `running` and re-enqueue queued runs whose job may have
+ * been lost (e.g. the API recorded the run but Redis was briefly unreachable). Job id = run id, so
+ * re-enqueueing never duplicates a job that is still waiting.
+ */
+export async function recoverRuns(
+  deps: Omit<PlanDeps, 'logger'>,
+): Promise<{ requeued: number; stale: number }> {
+  const now = (deps.now ?? (() => new Date()))();
+  const stale = await deps.repo.failStaleRuns(new Date(now.getTime() - STALE_RUNNING_MS));
+  const waiting = await deps.repo.queuedRuns(new Date(now.getTime() - QUEUED_GRACE_MS));
+  for (const run of waiting) {
+    await deps.enqueue({ runId: run.id, tenantId: run.tenantId, connectionId: run.connectionId });
+  }
+  return { requeued: waiting.length, stale };
+}
+
+/**
  * Scheduled planning: abandon runs stuck in `running`, re-enqueue queued runs whose job may have
  * been lost (job id = run id, so this never duplicates), and queue a sync for every connection that
  * has no active run.
  */
 export async function planIngestion(deps: PlanDeps): Promise<{ queued: number; stale: number }> {
-  const now = (deps.now ?? (() => new Date()))();
-  const stale = await deps.repo.failStaleRuns(new Date(now.getTime() - STALE_RUNNING_MS));
-  for (const run of await deps.repo.queuedRuns(new Date(now.getTime() - QUEUED_GRACE_MS))) {
-    await deps.enqueue({ runId: run.id, tenantId: run.tenantId, connectionId: run.connectionId });
-  }
+  const { stale } = await recoverRuns(deps);
   let queued = 0;
   for (const connection of await deps.repo.activeConnections()) {
     const runId = await deps.repo.createScheduledRun(connection);

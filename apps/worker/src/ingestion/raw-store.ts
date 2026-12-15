@@ -11,6 +11,8 @@ import { pipeline } from 'node:stream/promises';
 export interface RawStore {
   put(key: RawKey, body: Readable): Promise<void>;
   open(key: RawKey): Readable;
+  /** Deletes every stored file of a connection (all months and loads). */
+  removeConnection(target: { tenantId: string; connectionId: string }): Promise<void>;
 }
 
 export interface RawKey {
@@ -69,5 +71,16 @@ export class LocalDiskRawStore implements RawStore {
 
   open(key: RawKey): Readable {
     return createReadStream(this.path(key));
+  }
+
+  async removeConnection(target: { tenantId: string; connectionId: string }): Promise<void> {
+    const segments = ['tenants', target.tenantId, 'connections', target.connectionId];
+    for (const s of segments) {
+      if (!SEGMENT.test(s) || s.includes('..'))
+        throw new Error(`Invalid raw file key segment: ${s}`);
+    }
+    const dir = join(this.root, ...segments);
+    if (!dir.startsWith(this.root + sep)) throw new Error('Raw file path escapes the store');
+    await rm(dir, { recursive: true, force: true });
   }
 }
