@@ -204,3 +204,16 @@ database-level tenant isolation in ClickHouse (ADR-015 follow-up) and data to wo
 - **Exchange rates:** ECB reference rates (public CSV) into `fx_rates` daily, ~13 months on first run. The table is a
   ReplacingMergeTree and the daily refresh reloads the last week, so readers use `FINAL` (or `argMax`) to see one rate per day. Rows keep their billing
   currency; conversion to the organisation's currency happens at query time (Phase 3).
+
+## ADR-021 — Real billing readers: cloud SDKs, short-lived customer credentials, emulator tests (Accepted, 2026-12-17)
+**Context:** Phase 2 Step 3 replaces the sample source with readers for the customers' real billing exports, without touching
+any real cloud until Step 4 (each real action needs Rifat's yes).
+**Decision:**
+- **SDKs (pinned):** `@aws-sdk/client-s3` and `@aws-sdk/client-sts` 3.1192.0, `@azure/storage-blob` 12.34.0, `@azure/identity`
+  4.14.1, `@google-cloud/bigquery` 9.7.2, `google-auth-library` 11.4.1 — the providers' official clients, in `@finops/connectors`
+  only (the worker uses them; the API never calls customer clouds).
+- **Credentials, never stored:** AWS assumes the customer's read-only role with the connection's external ID for one hour
+  (session name `cloudopt-<connection>` so the customer's CloudTrail shows which connection read what), cached until 5 minutes
+  before expiry. Azure signs in to the customer's tenant as the multi-tenant platform app with a managed-identity token as its
+  assertion (no client secret). GCP impersonates the platform service account for one hour. Without platform identities
+  (development, ADR-017) each SDK's standard chain is used, i.e. the developer's own sandbox login.

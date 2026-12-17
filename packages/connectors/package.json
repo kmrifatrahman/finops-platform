@@ -17,6 +17,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@finops/contracts": "workspace:*"
+    "@aws-sdk/client-s3": "3.1192.0",
+    "@aws-sdk/client-sts": "3.1192.0",
+    "@azure/identity": "4.14.1",
+    "@azure/storage-blob": "12.34.0",
+    "@finops/contracts": "workspace:*",
+    "@google-cloud/bigquery": "9.7.2",
+    "google-auth-library": "11.4.1"
   }
 }
