@@ -209,7 +209,8 @@ database-level tenant isolation in ClickHouse (ADR-015 follow-up) and data to wo
 **Context:** Phase 2 Step 3 replaces the sample source with readers for the customers' real billing exports, without touching
 any real cloud until Step 4 (each real action needs Rifat's yes).
 **Decision:**
-- **SDKs (pinned):** `@aws-sdk/client-s3` and `@aws-sdk/client-sts` 3.1192.0, `@azure/storage-blob` 12.34.0, `@azure/identity`
+- **SDKs (pinned):** `@aws-sdk/client-s3` and `@aws-sdk/client-sts` 3.1190.0 (the newest release old enough for our
+  minimum-release-age rule; no exceptions added to `pnpm-workspace.yaml`), `@azure/storage-blob` 12.34.0, `@azure/identity`
   4.14.1, `@google-cloud/bigquery` 9.7.2, `google-auth-library` 11.4.1 — the providers' official clients, in `@finops/connectors`
   only (the worker uses them; the API never calls customer clouds).
 - **Credentials, never stored:** AWS assumes the customer's read-only role with the connection's external ID for one hour
