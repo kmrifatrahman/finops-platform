@@ -488,7 +488,8 @@ function buildFiles(
     {
       name: fileName(connection.provider, billingPeriodStart),
       format,
-      open: () => Readable.from([body]),
+      compression: 'none',
+      open: () => Promise.resolve(Readable.from([body])),
     },
   ];
 }

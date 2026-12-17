@@ -217,3 +217,13 @@ any real cloud until Step 4 (each real action needs Rifat's yes).
   before expiry. Azure signs in to the customer's tenant as the multi-tenant platform app with a managed-identity token as its
   assertion (no client secret). GCP impersonates the platform service account for one hour. Without platform identities
   (development, ADR-017) each SDK's standard chain is used, i.e. the developer's own sandbox login.
+- **Files as delivered:** readers return the provider's bytes unchanged (`compression: 'gzip' | 'none'`), so the raw copy is
+  exactly what the customer's cloud wrote; the worker unzips while loading with Node's `zlib` (no new dependency). Limits:
+  5 GB per delivered file and 50 GB unzipped (a "zip bomb" fails the sync with a plain message).
+- **CSV, not Parquet:** the loader reads CSV, so the AWS and Azure templates ask for gzipped CSV exports; a Parquet export is
+  refused with a message telling the customer which setting to change. Parquet support can come later if file sizes need it.
+- **AWS reading:** the newest manifest for the billing month decides which data files are current (a restated month never
+  mixes old and new files); several exports under one prefix are refused (costs would be counted twice); a manifest may only
+  point inside the connection's own bucket and prefix. AWS errors that the customer can fix (role not assumable, missing
+  `s3:ListBucket` or `s3:GetObject`, bucket missing or in another region) become messages naming the role, bucket or permission;
+  anything else is treated as our own temporary problem and retried.

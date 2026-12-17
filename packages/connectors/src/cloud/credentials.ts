@@ -32,10 +32,6 @@ export interface StsLike {
   send(command: AssumeRoleCommand): Promise<AssumeRoleCommandOutput>;
 }
 
-export function awsRoleArn(accountId: string, roleName: string): string {
-  return `arn:aws:iam::${accountId}:role/${roleName}`;
-}
-
 /**
  * Credentials for the customer's read-only role, assumed with the connection's own external ID
  * (confused-deputy protection) for one hour, cached until shortly before they expire. Pass the
@@ -43,8 +39,7 @@ export function awsRoleArn(accountId: string, roleName: string): string {
  */
 export function awsCustomerCredentials(input: {
   sts: StsLike;
-  accountId: string;
-  roleName: string;
+  roleArn: string;
   externalId: string;
   connectionId: string;
   now?: () => number;
@@ -55,7 +50,7 @@ export function awsCustomerCredentials(input: {
     if (cached && cached.expiration.getTime() - now() > REFRESH_MARGIN_MS) return cached;
     const out = await input.sts.send(
       new AssumeRoleCommand({
-        RoleArn: awsRoleArn(input.accountId, input.roleName),
+        RoleArn: input.roleArn,
         // Shows up in the customer's CloudTrail, so they can see which connection read what.
         RoleSessionName: `cloudopt-${input.connectionId.slice(0, 8)}`,
         ExternalId: input.externalId,

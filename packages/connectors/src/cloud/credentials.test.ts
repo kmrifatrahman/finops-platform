@@ -30,8 +30,7 @@ describe('awsCustomerCredentials', () => {
     const sts = fakeSts(3_600_000, () => t);
     const get = awsCustomerCredentials({
       sts,
-      accountId: '111122223333',
-      roleName: 'CloudOptReadOnly',
+      roleArn: 'arn:aws:iam::111122223333:role/CloudOptReadOnly',
       externalId: 'ext-123',
       connectionId: CONNECTION,
       now: () => t,
@@ -50,8 +49,7 @@ describe('awsCustomerCredentials', () => {
     const sts = fakeSts(3_600_000, () => t);
     const get = awsCustomerCredentials({
       sts,
-      accountId: '111122223333',
-      roleName: 'CloudOptReadOnly',
+      roleArn: 'arn:aws:iam::111122223333:role/CloudOptReadOnly',
       externalId: 'ext-123',
       connectionId: CONNECTION,
       now: () => t,
@@ -67,8 +65,7 @@ describe('awsCustomerCredentials', () => {
   it('fails clearly when STS returns no credentials', async () => {
     const get = awsCustomerCredentials({
       sts: { send: vi.fn().mockResolvedValue({ $metadata: {} }) },
-      accountId: '111122223333',
-      roleName: 'r',
+      roleArn: 'arn:aws:iam::111122223333:role/r',
       externalId: 'e',
       connectionId: CONNECTION,
     });

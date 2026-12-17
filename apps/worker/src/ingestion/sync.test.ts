@@ -46,7 +46,12 @@ function setup(
   const files =
     options.files ??
     ((period: string) => [
-      { name: `f-${period}.csv`, format: 'focus-csv' as const, open: () => Readable.from(['x']) },
+      {
+        name: `f-${period}.csv`,
+        format: 'focus-csv' as const,
+        compression: 'none' as const,
+        open: () => Promise.resolve(Readable.from(['x'])),
+      },
     ]);
   const source: BillingSource = {
     kind: 'sample',

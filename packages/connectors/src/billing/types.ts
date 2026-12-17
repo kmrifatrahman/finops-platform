@@ -17,9 +17,15 @@ export interface BillingFile {
   /** File name as delivered (used for the raw copy); letters, digits, - _ . only. */
   name: string;
   format: BillingFileFormat;
-  /** Uncompressed CSV with a header row. Each call opens a fresh stream. */
-  open(): Readable;
+  /** How the bytes from `open()` are compressed. The raw copy keeps them exactly as delivered. */
+  compression: 'none' | 'gzip';
+  /** CSV with a header row (gzipped if `compression` says so). Each call opens a fresh stream. */
+  open(): Promise<Readable>;
 }
+
+/** Largest billing file accepted, compressed and unzipped: guards against runaway or hostile files. */
+export const MAX_BILLING_FILE_BYTES = 5 * 1024 ** 3;
+export const MAX_UNZIPPED_BILLING_FILE_BYTES = 50 * 1024 ** 3;
 
 /**
  * Where a connection's billing data comes from. Step 2 ships the sample source (generated data,

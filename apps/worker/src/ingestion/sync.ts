@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type Readable } from 'node:stream';
-import { BillingSourceError, type BillingSource } from '@finops/connectors';
+import { BillingSourceError, type BillingSource, decodedBody } from '@finops/connectors';
 import { type Logger } from 'pino';
 import { errorMessage } from '../error-message.js';
 import { periodsToSync } from './periods.js';
@@ -98,13 +98,14 @@ export async function syncConnection(deps: SyncDeps, attempt: SyncAttempt): Prom
       try {
         for (const file of files) {
           const key = { ...slice, loadId, fileName: file.name };
-          await rawStore.put(key, file.open());
+          // The raw copy is the file exactly as delivered; ClickHouse gets it unzipped.
+          await rawStore.put(key, await file.open());
           await loader.load({
             ...slice,
             loadId,
             provider: connection.provider,
             format: file.format,
-            body: rawStore.open(key),
+            body: decodedBody(rawStore.open(key), file.compression),
           });
         }
         // Deleted while we were loading: drop this load instead of making it current. Anything that

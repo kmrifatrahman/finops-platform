@@ -37,7 +37,7 @@ const source = createSampleSource({ now });
 async function file(connection: SourceConnection, period: string) {
   const [f] = await source.listFiles(connection, period);
   if (!f) throw new Error('no file');
-  const lines = (await read(f.open())).trimEnd().split('\n');
+  const lines = (await read(await f.open())).trimEnd().split('\n');
   return { ...f, header: lines[0]?.split(',') ?? [], rows: lines.slice(1) };
 }
 
@@ -56,8 +56,13 @@ describe('sampleDays', () => {
 
 describe('sample billing source', () => {
   it('is deterministic: the same connection and month give the same file', async () => {
-    const a = await read((await source.listFiles(AWS, '2026-11-01'))[0]?.open() as Readable);
-    const b = await read((await source.listFiles(AWS, '2026-11-01'))[0]?.open() as Readable);
+    const open = async () => {
+      const [f] = await source.listFiles(AWS, '2026-11-01');
+      if (!f) throw new Error('no file');
+      return read(await f.open());
+    };
+    const a = await open();
+    const b = await open();
     expect(a).toBe(b);
   });
 
