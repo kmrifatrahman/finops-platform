@@ -230,4 +230,9 @@ Each phase ends with its exit criteria met, CI green, and PROGRESS.md updated. D
   reflowed the line so the replacement silently missed.
 - **Docs vault**: if `E:\Obsidian docs` is reachable, follow the guardrails in its `00 Home` note and log each session there
   (Home work log + topics table, project Open Items + Session Log).
-- Small commits with conventional commit messages. Ask before pushing.
+- Small commits with conventional commit messages.
+- **Push and document after every piece of work** (Rifat, 2026-12-18; replaces "ask before pushing"): when a piece of work is
+  done and its checks pass (format, lint, typecheck, tests for what changed), commit, `git push origin main`, then update
+  PROGRESS.md, DECISIONS.md / `docs/architecture.md` where affected, and the Obsidian vault (Home work log + topics row, project
+  Open Items + Session Log), and push the doc commit too. Never push failing code, secrets, `.env`, `.claude/` or
+  `apps/web/AGENTS.md`; never force-push or rewrite pushed history. Real-cloud changes still need Rifat's yes per action.

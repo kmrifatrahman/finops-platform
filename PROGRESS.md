@@ -86,10 +86,19 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 - [x] ADR-020's reload window corrected (several seconds, not ~1 s); Phase 3 reads only the current load
 **Verified:** format, lint, boundaries (195 modules), typecheck, build, audit green; 207 unit tests; 58 integration tests (Postgres 22, ClickHouse 17, API 19); 6 Playwright tests; each fix re-checked in the running app (purge removed all rows and files; deleted-mid-sync load discarded; planted lost run recovered in < 5 min; Redis outage 75 s → worker 10, API 4, web 0 log lines).
 ### Step 3: provider connectors (AWS S3/STS, Azure Blob, GCP BigQuery) with mocked SDKs; health checks with exact missing permissions
+- [x] Short-lived customer credentials: AWS role + external ID (1 h, cached), Azure app via workload identity federation, GCP impersonation; nothing stored (ADR-021)
+- [x] Billing files kept as delivered (gzip or plain); worker unzips while loading with 5 GB / 50 GB limits
+- [x] AWS Data Exports reader: newest manifest per month, refuses double exports and paths outside the export, plain messages naming the missing role, bucket or permission
+- [x] AWS SDK pinned at 3.1190.0 so the minimum-release-age rule needs no exceptions
+- [ ] Azure Cost Management export reader (Blob)
+- [ ] GCP BigQuery reader with a bytes-billed cap
+- [ ] Connection check job + API + **Check connection** checklist in the web app
+- [ ] AWS/Azure templates ask for CSV (gzip) instead of Parquet
+- [ ] `INGESTION_SOURCE=cloud` wiring; MinIO/Azurite integration tests; Playwright test; docs
 ### Step 4: real-cloud check against sandbox accounts (only with Rifat's yes per action)
 
 ## Next up
-- Phase 2 Step 3: real provider readers (AWS S3 + STS, Azure Blob, GCP BigQuery) with mocked SDKs, and health checks that name the exact missing permission.
+- Phase 2 Step 3, continued: Azure reader next, then GCP reader, connection check, CSV templates, cloud wiring and emulator tests.
 
 ## Open decisions
 - IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
@@ -97,7 +106,6 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 - Tenancy: shared databases recorded as ADR-018; revisit only if a customer or regulation requires a dedicated database.
 
 ## Blockers / needs from Rifat
-- OK to push 18 local commits (Phase 2 Steps 1–2, sign-in fix, docs).
 - Product name: the web shell says **"CloudOpt"** (from the folder name); README/repo say "FinOps Platform". Which one? Entra ID app registration only needed when moving off local Keycloak.
 
 ## Known issues / notes
@@ -120,6 +128,8 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 - Self sign-up is off in local Keycloak (`registrationAllowed: false`); only the seeded users can sign in.
 
 ## Session log
+- 2026-12-18: Pushed 21 commits (Rifat's OK). New rule from Rifat: push to GitHub and update the docs (repo + Obsidian) after every piece of work (CLAUDE.md §8).
+- 2026-12-17: Phase 2 Step 3 started: short-lived customer credentials, AWS Data Exports reader, AWS SDK pinned to meet the release-age rule. ADR-021.
 - 2026-12-16: Live check of Phase 2 Step 2 found 7 problems (data left after deleting a connection, syncs continuing after delete, lost runs waiting 6 h, stalled runs stuck, raw errors shown, double start-up runs, log floods); all fixed with regression tests and re-checked in the running app.
 - 2026-12-15: Phase 2 Step 2 (ingestion pipeline) built and verified locally: FOCUS tables, row policies with reader/ingest users, worker role, sample source, BullMQ sync + schedules, ECB rates, sync API and UI. ADR-020.
 - 2026-12-14: Explained cloud access (identifiers only, customer-run read-only templates, short-lived tokens), tenancy, Keycloak and ClickHouse; wrote `docs/architecture.md`, ADR-018 (shared databases) and ADR-019 (identity rules); added guardrails to CLAUDE.md. Fixed slow first sign-in failing as "expired".
