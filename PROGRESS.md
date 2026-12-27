@@ -90,7 +90,7 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 - [x] Billing files kept as delivered (gzip or plain); worker unzips while loading with 5 GB / 50 GB limits
 - [x] AWS Data Exports reader: newest manifest per month, refuses double exports and paths outside the export, plain messages naming the missing role, bucket or permission
 - [x] AWS SDK pinned at 3.1190.0 so the minimum-release-age rule needs no exceptions
-- [ ] Azure Cost Management export reader (Blob)
+- [x] Azure Cost Management export reader (Blob): one run per month (never adds month-to-date and last-month exports together), only FOCUS exports of the connection's own subscription, plain messages for consent, role, firewall, container and account problems. Tested with fakes and the real SDK client against a local HTTP server; not yet against real Azure
 - [ ] GCP BigQuery reader with a bytes-billed cap
 - [ ] Connection check job + API + **Check connection** checklist in the web app
 - [ ] AWS/Azure templates ask for CSV (gzip) instead of Parquet
@@ -98,7 +98,7 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 ### Step 4: real-cloud check against sandbox accounts (only with Rifat's yes per action)
 
 ## Next up
-- Phase 2 Step 3, continued: Azure reader next, then GCP reader, connection check, CSV templates, cloud wiring and emulator tests.
+- Phase 2 Step 3, continued: GCP reader next, connection check, CSV templates, cloud wiring and emulator tests.
 
 ## Open decisions
 - IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
@@ -128,6 +128,7 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 - Self sign-up is off in local Keycloak (`registrationAllowed: false`); only the seeded users can sign in.
 
 ## Session log
+- 2026-12-27: Phase 2 Step 3: Azure Cost Management export reader built with mocked tests (no real cloud). ADR-021 extended.
 - 2026-12-18: Pushed 21 commits (Rifat's OK). New rule from Rifat: push to GitHub and update the docs (repo + Obsidian) after every piece of work (CLAUDE.md §8).
 - 2026-12-17: Phase 2 Step 3 started: short-lived customer credentials, AWS Data Exports reader, AWS SDK pinned to meet the release-age rule. ADR-021.
 - 2026-12-16: Live check of Phase 2 Step 2 found 7 problems (data left after deleting a connection, syncs continuing after delete, lost runs waiting 6 h, stalled runs stuck, raw errors shown, double start-up runs, log floods); all fixed with regression tests and re-checked in the running app.

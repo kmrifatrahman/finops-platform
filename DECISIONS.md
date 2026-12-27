@@ -228,3 +228,13 @@ any real cloud until Step 4 (each real action needs Rifat's yes).
   point inside the connection's own bucket and prefix. AWS errors that the customer can fix (role not assumable, missing
   `s3:ListBucket` or `s3:GetObject`, bucket missing or in another region) become messages naming the role, bucket or permission;
   anything else is treated as our own temporary problem and retried.
+- **Azure reading (2026-12-27):** each export run holds the whole month so far, in
+  `{directory}/{export}/{YYYYMMDD-YYYYMMDD}/{run id}/` with a `manifest.json`. Exactly one run per month is read: the one that
+  reaches furthest into the month, then the latest submitted. So month-to-date and last-month exports can share a directory
+  (unlike AWS, where two exports are refused), and a later export of a few days never replaces a full month. Only FOCUS exports
+  whose scope is the connection's own subscription count; billing-account and resource-group exports are refused, because their
+  costs would be counted twice or incomplete. A file listed in the manifest but missing is retried (run still being written).
+  Missing consent, role, container or account and a blocking firewall become plain messages.
+  Not stated in Microsoft's documentation, so to confirm in Step 4: `blobName` is relative to the container, the manifest type
+  for FOCUS is `FocusCost`, and the scope part of `resourceId`. If one differs, the sync fails with a message or finds no
+  files; it does not load wrong costs.
