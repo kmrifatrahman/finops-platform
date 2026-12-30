@@ -13,6 +13,7 @@ import {
 import { RATE_LIMIT_STORAGE } from './infra/tokens.js';
 import { AuditInterceptor, AuditModule } from './modules/audit/index.js';
 import { ConnectionsModule } from './modules/connections/index.js';
+import { CostsModule } from './modules/costs/index.js';
 import { HealthModule } from './modules/health/index.js';
 import { IngestionModule } from './modules/ingestion/index.js';
 import { AuthGuard, IdentityModule } from './modules/identity/index.js';
@@ -53,6 +54,7 @@ export class AppModule {
         TenancyModule,
         ConnectionsModule,
         IngestionModule,
+        CostsModule,
       ],
       // Guards run in this order on every request (deny by default):
       // authenticate → per-user/IP limit → tenant membership + permission → per-tenant limit.

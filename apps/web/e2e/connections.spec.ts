@@ -76,7 +76,7 @@ test('an owner adds an AWS connection and gets read-only setup steps', async ({ 
 });
 
 test('an owner syncs a connection and sees the loaded billing data', async ({ page }) => {
-  test.setTimeout(90_000); // the worker loads three months in the background
+  test.setTimeout(150_000); // the worker loads three months in the background
   const name = `GCP sync e2e ${Date.now()}`;
   await signInAsAlice(page);
   await page.goto('/connections/new');
@@ -104,6 +104,21 @@ test('an owner syncs a connection and sees the loaded billing data', async ({ pa
   );
   expect(rows).toBeGreaterThan(0);
 
+  // The dashboard shows the loaded costs.
+  const connectionUrl = page.url();
+  await page.goto('/');
+  await expect(page.getByTestId('current-month').first()).toHaveText(/[1-9]/);
+  await expect(page.getByTestId('costs-services').first().locator('tbody tr')).not.toHaveCount(0);
+  await page.locator('[data-day]').first().hover();
+  await expect(page.getByTestId('day-detail').first()).toContainText('202');
+  await page.goto(connectionUrl);
+
   await page.getByRole('button', { name: 'Delete connection' }).click();
   await expect(page).toHaveURL(/\/connections$/);
+
+  // Regression: the costs of a deleted connection stayed on the dashboard for minutes.
+  await expect(async () => {
+    await page.goto('/');
+    await expect(page.getByText('No cost data yet')).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 45_000 });
 });

@@ -21,7 +21,7 @@ const FIELDS: Record<CloudProvider, Field[]> = {
       name: 'exportBucket',
       label: 'S3 bucket for the cost export',
       placeholder: 'acme-cost-exports',
-      hint: 'The template creates this bucket in your account.',
+      hint: 'The template creates it. If you already have a Cost and Usage Report, enter its bucket and prefix.',
     },
     { name: 'exportPrefix', label: 'Export prefix', placeholder: 'cloudopt/focus', optional: true },
     { name: 'roleName', label: 'IAM role name', placeholder: 'CloudOptReadOnly', optional: true },

@@ -46,17 +46,32 @@ export class TenantCache {
     );
   }
 
-  /** Returns the cached value or computes, stores and returns it. */
+  /**
+   * Returns the cached value or computes, stores and returns it. The key is taken before computing,
+   * so a result that was overtaken by an invalidation is never stored as current. Without Redis it
+   * just computes; `onError` gets the reason.
+   */
   async wrap<T>(
     tenantId: string,
     namespace: string,
     query: unknown,
     compute: () => Promise<T>,
+    onError: (error: unknown) => void = () => undefined,
   ): Promise<T> {
-    const hit = await this.get<T>(tenantId, namespace, query);
-    if (hit !== null) return hit;
+    this.prefix(tenantId); // an invalid tenant id is a bug, not a cache failure
+    let key: string | undefined;
+    try {
+      key = await this.key(tenantId, namespace, query);
+      const raw = await this.redis.get(key);
+      if (raw !== null) return JSON.parse(raw) as T;
+    } catch (error) {
+      onError(error);
+      key = undefined;
+    }
     const value = await compute();
-    await this.set(tenantId, namespace, query, value);
+    if (key) {
+      await this.redis.set(key, JSON.stringify(value), 'EX', this.defaultTtlSeconds).catch(onError);
+    }
     return value;
   }
 

@@ -13,6 +13,7 @@ export const TABLES = {
     dateColumn: 'charge_date',
     dimensions: [
       'charge_date',
+      'billing_period_start',
       'connection_id',
       'provider_name',
       'billing_account_id',

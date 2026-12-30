@@ -5,6 +5,7 @@ import {
   auditLogPageSchema,
   connectionListSchema,
   connectionSchema,
+  costSummarySchema,
   ingestionRunListSchema,
   ingestionRunSchema,
   onboardingSchema,
@@ -23,7 +24,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/configure-app.js';
-import { ACCESS_TOKEN_VERIFIER, RATE_LIMIT_STORAGE } from '../src/infra/tokens.js';
+import { ACCESS_TOKEN_VERIFIER, CLICKHOUSE, RATE_LIMIT_STORAGE } from '../src/infra/tokens.js';
 import { SyncQueue } from '../src/modules/ingestion/sync-queue.js';
 
 type PrivateKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
@@ -44,6 +45,33 @@ const syncQueue = {
     syncQueue.jobs.push(job);
     return Promise.resolve();
   }),
+};
+
+/** Stands in for ClickHouse: answers with fixed rows and records what was asked. */
+const clickhouse = {
+  queries: [] as { query: string; params: string }[],
+  query: vi.fn((q: { query: string; query_params?: unknown; clickhouse_settings?: unknown }) => {
+    clickhouse.queries.push({
+      query: q.query,
+      params: JSON.stringify([q.query_params, q.clickhouse_settings]),
+    });
+    return Promise.resolve({
+      json: () =>
+        Promise.resolve([
+          {
+            billing_currency: 'USD',
+            billing_period_start: '2026-12-01',
+            charge_date: '2026-12-02',
+            service_name: 'Amazon EC2',
+            region_id: 'us-east-1',
+            sub_account_id: '123456789012',
+            billed_cost: '12.5',
+            effective_cost: '12.5',
+          },
+        ]),
+    });
+  }),
+  close: () => Promise.resolve(),
 };
 
 const tokenFor = (user: (typeof DEV_USERS)[keyof typeof DEV_USERS]) =>
@@ -102,6 +130,8 @@ beforeAll(async () => {
     )
     .overrideProvider(RATE_LIMIT_STORAGE)
     .useValue(new ThrottlerStorageService())
+    .overrideProvider(CLICKHOUSE)
+    .useValue(clickhouse)
     .overrideProvider(SyncQueue)
     .useValue(syncQueue)
     .compile();
@@ -251,6 +281,32 @@ describe('permissions and audit', () => {
       ).json(),
     );
     expect(second.events[0]?.id).not.toBe(first.events[0]?.id);
+  });
+});
+
+describe('costs', () => {
+  it('serves the summary of the current tenant only, also while Redis is down', async () => {
+    clickhouse.queries = [];
+    const res = await call('GET', '/costs/summary', { user: DEV_USERS.alice, tenant: ACME });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const { currencies } = costSummarySchema.parse(res.json());
+    expect(currencies[0]?.breakdowns.service).toEqual([
+      { name: 'Amazon EC2', current: '12.5', previous: '0' },
+    ]);
+    expect(clickhouse.queries).toHaveLength(5);
+    for (const { params } of clickhouse.queries) {
+      expect(params).toContain(ACME);
+      expect(params).not.toContain(GLOBEX);
+    }
+  });
+
+  it('refuses outsiders without asking ClickHouse', async () => {
+    clickhouse.queries = [];
+    expect((await call('GET', '/costs/summary')).statusCode).toBe(401);
+    const res = await call('GET', '/costs/summary', { user: DEV_USERS.bob, tenant: ACME });
+    expect(res.statusCode).toBe(403);
+    expect(clickhouse.queries).toEqual([]);
   });
 });
 

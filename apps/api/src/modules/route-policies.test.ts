@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { AUDIT_KEY, PERMISSION_KEY, PUBLIC_KEY, USER_SCOPED_KEY } from '../common/index.js';
 import { AuditController } from './audit/audit.controller.js';
 import { ConnectionsController } from './connections/connections.controller.js';
+import { CostsController } from './costs/costs.controller.js';
 import { HealthController } from './health/health.controller.js';
 import { IngestionController } from './ingestion/ingestion.controller.js';
 import { MeController } from './identity/me.controller.js';
@@ -18,6 +19,7 @@ const CONTROLLERS: Type[] = [
   AuditController,
   ConnectionsController,
   IngestionController,
+  CostsController,
 ];
 
 const routes = CONTROLLERS.flatMap((controller) =>

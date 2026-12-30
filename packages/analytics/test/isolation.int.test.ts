@@ -140,6 +140,18 @@ describe('Redis tenant isolation', () => {
     expect(await cache.get(B, 'costs', q)).toBe('b');
   });
 
+  it('does not keep a result that was overtaken by new data', async () => {
+    const cache = new TenantCache(redis);
+    const q = { view: 'race' };
+    const old = await cache.wrap(A, 'costs', q, async () => {
+      await cache.invalidateTenant(A); // a sync finishes while the old figures are computed
+      return 'old';
+    });
+    expect(old).toBe('old');
+    expect(await cache.wrap(A, 'costs', q, () => Promise.resolve('new'))).toBe('new');
+    expect(await cache.wrap(A, 'costs', q, () => Promise.resolve('newer'))).toBe('new');
+  });
+
   it('rejects tenant ids that could escape the namespace', async () => {
     const cache = new TenantCache(redis);
     await expect(cache.get(`${A}:*`, 'costs', {})).rejects.toThrow();

@@ -1,60 +1,49 @@
-import { membersSchema, ROLE_LABELS } from '@finops/contracts';
+import { costSummarySchema, membersSchema, ROLE_LABELS } from '@finops/contracts';
 import { Cloud } from 'lucide-react';
+import Link from 'next/link';
 import { ApiStatusDetails } from '@/components/api-status';
+import { CostOverview } from '@/components/cost-overview';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { apiCall } from '@/lib/server/api';
 import { getAppContext } from '@/lib/server/app-context';
 
-const KPIS = [
-  'Month-to-date spend',
-  'Forecast (month end)',
-  'Potential monthly savings',
-  'Open recommendations',
-];
-
 export default async function DashboardPage() {
   const { current, activeTenant } = await getAppContext();
   if (!activeTenant) return null; // the layout asks the user to create an organisation
-  const { members } = await apiCall(current.session, '/tenants/current/members', membersSchema, {
-    tenantId: activeTenant.tenantId,
-  });
+  const opts = { tenantId: activeTenant.tenantId };
+  const [{ members }, summary] = await Promise.all([
+    apiCall(current.session, '/tenants/current/members', membersSchema, opts),
+    apiCall(current.session, '/costs/summary', costSummarySchema, opts),
+  ]);
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">{activeTenant.tenantName}</h1>
-        <p className="text-muted-foreground text-sm">
-          Your multi-cloud cost overview. Figures appear once a cloud account is connected.
-        </p>
+        <p className="text-muted-foreground text-sm">Your multi-cloud cost overview.</p>
       </div>
 
-      <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {KPIS.map((title) => (
-          <Card key={title} className="gap-2">
-            <CardHeader>
-              <CardDescription>{title}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <p className="text-2xl font-semibold">—</p>
-              <p className="text-muted-foreground text-xs">No data yet</p>
-            </CardContent>
-          </Card>
-        ))}
-      </section>
+      {summary.currencies.map((costs) => (
+        <CostOverview key={costs.currency} costs={costs} />
+      ))}
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
-            <Cloud className="text-muted-foreground size-10" aria-hidden />
-            <h2 className="text-lg font-semibold">Connect your first cloud account</h2>
-            <p className="text-muted-foreground max-w-md text-sm">
-              Link AWS, Azure or GCP with read-only access to start seeing costs, trends and savings
-              recommendations.
-            </p>
-            <Button disabled>Connect a cloud account (coming soon)</Button>
-          </CardContent>
-        </Card>
+        {summary.currencies.length === 0 && (
+          <Card className="lg:col-span-2">
+            <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+              <Cloud className="text-muted-foreground size-10" aria-hidden />
+              <h2 className="text-lg font-semibold">No cost data yet</h2>
+              <p className="text-muted-foreground max-w-md text-sm">
+                Connect AWS, Azure or Google Cloud with read-only access. Costs appear here after
+                the first sync.
+              </p>
+              <Button asChild>
+                <Link href="/connections">Go to cloud connections</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         <Card>
           <CardHeader>
