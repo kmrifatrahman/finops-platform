@@ -8,7 +8,7 @@ Current phase: **2 — Cloud connections & ingestion**
 |---|---|---|
 | 1 | Foundation | ✅ Done (CI and Security green on GitHub, 2026-12-14) |
 | 2 | Cloud connections & ingestion (FOCUS) | 🟡 In progress (dev mode, ADR-017) |
-| 3 | Cost analytics & allocation | ⚪ Not started |
+| 3 | Cost analytics & allocation | 🟡 Dashboard only (brought forward for the demo) |
 | 4 | Inventory & utilisation | ⚪ Not started |
 | 5 | Recommendation engine | ⚪ Not started |
 | 6 | AI layer | ⚪ Not started |
@@ -93,12 +93,20 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 - [x] Azure Cost Management export reader (Blob): one run per month (never adds month-to-date and last-month exports together), only FOCUS exports of the connection's own subscription, plain messages for consent, role, firewall, container and account problems. Tested with fakes and the real SDK client against a local HTTP server; not yet against real Azure
 - [ ] GCP BigQuery reader with a bytes-billed cap
 - [ ] Connection check job + API + **Check connection** checklist in the web app
-- [ ] AWS/Azure templates ask for CSV (gzip) instead of Parquet
-- [ ] `INGESTION_SOURCE=cloud` wiring; MinIO/Azurite integration tests; Playwright test; docs
+- [x] AWS/Azure setup steps ask for CSV (gzip) instead of Parquet
+- [x] `INGESTION_SOURCE=cloud` wired for AWS and Azure; development login mode for AWS; clients refuse every AWS call that is not a read (ADR-022)
+- [x] Reads existing AWS Cost and Usage Reports (CSV) when there is no FOCUS export; tags not read from them yet
+- [x] A sync that finds no bill files fails with a plain message and keeps the three-month backfill
+- [x] First dashboard (Phase 3 brought forward for the demo): month totals, like-for-like change, cost per day, services, regions, accounts; `GET /costs/summary`
+- [ ] MinIO/Azurite integration tests
+**Verified 2026-12-31 against a real AWS account (read-only):** 1,163,284 rows for three months loaded in about 80 s; billed totals equal the
+source files to the last decimal, in the line items and in the rollup. Found and fixed on the way: discount lines listed as separate
+services, charges dated outside their month distorting the comparison, deleted connections' costs staying on the dashboard for minutes.
+Format, lint, boundaries, typecheck, build, 282 unit and 62 integration tests green. The extended Playwright tests (sample mode) run in CI only.
 ### Step 4: real-cloud check against sandbox accounts (only with Rifat's yes per action)
 
 ## Next up
-- Phase 2 Step 3, continued: GCP reader next, connection check, CSV templates, cloud wiring and emulator tests.
+- Phase 2 Step 3, continued: GCP reader, connection check, tags from Cost and Usage Reports, emulator tests.
 
 ## Open decisions
 - IaC tool: Bicep proposed, awaiting Rifat's confirmation (not needed until infra work).
@@ -120,7 +128,8 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 - CI e2e does not upload Playwright traces yet (needs a SHA-pinned `actions/upload-artifact`); it prints server logs on failure.
 - Invitations, member management and API keys are not built yet (Phase 1 scope was sign-in, RBAC, switcher, audit).
 - After pulling schema changes, run `pnpm db:migrate`. Don't run `pnpm build` while `pnpm dev` is running (the API restarts in a loop).
-- Ingestion in dev loads **generated sample data** (`INGESTION_SOURCE=sample`); `cloud` arrives in Step 3. Raw files go to `.data/raw` (gitignored).
+- Ingestion in dev loads **generated sample data** (`INGESTION_SOURCE=sample`). Demo with a real AWS account: set `INGESTION_SOURCE=cloud`, `AWS_ACCESS_MODE=login` and `AWS_PROFILE`, sign in with `aws login --profile <name>`, restart `pnpm dev`. Raw files (real bills in cloud mode) go to `.data/raw` (gitignored). The Playwright sync test needs sample mode.
+- Docker Desktop's `docker-vmm` engine never became ready on this PC (2026-12-31); switched to the WSL2 engine, so local data was recreated.
 - After pulling: `pnpm db:migrate && pnpm db:seed && pnpm analytics:migrate` (creates the `finops_worker` login and the ClickHouse reader/ingest users from `.env`).
 - During a restated reload, a query can for several seconds see a month without its rollup or with two loads (no ClickHouse transactions; ADR-020). Phase 3 cost queries must read only the current load.
 - `fx_rates` keeps duplicate rows until ClickHouse merges them; read it with `FINAL`.
@@ -128,6 +137,7 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 - Self sign-up is off in local Keycloak (`registrationAllowed: false`); only the seeded users can sign in.
 
 ## Session log
+- 2026-12-31: The app works end to end with a real AWS account, read-only: cloud mode, Cost and Usage Report reader, dashboard with real figures. ADR-022.
 - 2026-12-27: Phase 2 Step 3: Azure Cost Management export reader built with mocked tests (no real cloud). ADR-021 extended.
 - 2026-12-18: Pushed 21 commits (Rifat's OK). New rule from Rifat: push to GitHub and update the docs (repo + Obsidian) after every piece of work (CLAUDE.md §8).
 - 2026-12-17: Phase 2 Step 3 started: short-lived customer credentials, AWS Data Exports reader, AWS SDK pinned to meet the release-age rule. ADR-021.

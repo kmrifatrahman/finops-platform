@@ -74,8 +74,15 @@ missing permission) or "a temporary problem on our side"; technical details stay
 syncs that never reached it and gives up on syncs stuck for 2 hours. When a connection is deleted, the database records it and
 the worker removes its cost data and raw files within minutes.
 
-In development the source is **sample data** generated per connection (no cloud access); the page says so. The real AWS, Azure and
-GCP readers come next (Phase 2 Step 3). European Central Bank exchange rates are loaded daily; costs keep their original currency
+In development the source is **sample data** generated per connection (no cloud access); the page says so. With
+`INGESTION_SOURCE=cloud` the worker reads real bills: AWS FOCUS exports or older Cost and Usage Reports, and Azure FOCUS exports
+(tested with fakes only so far); Google Cloud comes next. In development it can use your own AWS login. Either way the AWS clients
+refuse every call that is not a read (ADR-022). If no bill files are found, the sync fails and says so.
+
+The dashboard asks the API for one summary per organisation: recent billing months, cost per day, and the split by service, region
+and account. The answer is cached in Redis until new data arrives; without Redis it is computed each time.
+
+European Central Bank exchange rates are loaded daily; costs keep their original currency
 and are converted when queried.
 
 ClickHouse users: the API reads as `finops_reader`, which only ever sees the organisation named on each query (a query without one

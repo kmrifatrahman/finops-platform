@@ -238,3 +238,21 @@ any real cloud until Step 4 (each real action needs Rifat's yes).
   Not stated in Microsoft's documentation, so to confirm in Step 4: `blobName` is relative to the container, the manifest type
   for FOCUS is `FocusCost`, and the scope part of `resourceId`. If one differs, the sync fails with a message or finds no
   files; it does not load wrong costs.
+
+## ADR-022 — Cloud mode in development: existing AWS cost reports, a personal login, reads only (Accepted, 2026-12-31)
+**Context:** Rifat asked for a demo that works with a real AWS account without changing anything in it. That account has a Cost and
+Usage Report (CUR) but no FOCUS export and no CloudOpt role, and creating either would be a change.
+**Decision:**
+- **CUR as a fallback:** the AWS reader prefers a FOCUS export and otherwise reads a CUR (CSV). Billed cost is the unblended cost;
+  effective cost follows AWS's amortisation rules for reservations and savings plans; list cost is the public on-demand cost.
+  Tags are not read yet. Lines without a product name (discounts, tax) get the name AWS prints on that product's usage lines.
+- **`AWS_ACCESS_MODE=login`** uses the developer's own AWS login instead of a customer role. It is refused in production, and the
+  login's account must be the connection's account, so one account's bills cannot be loaded under another's name.
+- **Read-only guard:** every AWS client refuses, before sending, any operation other than AssumeRole, GetCallerIdentity,
+  ListObjectsV2 and GetObject. So even a login with write permissions cannot change anything through the app.
+- **No files is a failure:** a sync that finds no bill files ends with a plain message and keeps the first three-month backfill.
+- **Dashboard figures:** months follow the billing period, never the charge date. A charge dated outside its billing month counts
+  on that month's first day, so the days add up to the month. An unfinished month is compared with the same days of the month
+  before, without its newest day. Currencies are shown separately, never added up.
+**Consequences:** the first customers with a CUR need no new export. `GET /costs/summary` still reads all rows of the rollup, so
+the several-second reload window of ADR-020 applies until the Phase 3 queries read only the current load.
