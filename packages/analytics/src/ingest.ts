@@ -12,7 +12,7 @@ import { z } from 'zod';
  * Re-running a period is therefore always safe, and a restated bill replaces the previous one.
  */
 
-export const BILLING_FORMATS = ['focus-csv', 'gcp-csv'] as const;
+export const BILLING_FORMATS = ['focus-csv', 'aws-cur-csv', 'gcp-csv'] as const;
 export type BillingFormat = (typeof BILLING_FORMATS)[number];
 export const PROVIDER_CODES = ['aws', 'azure', 'gcp'] as const;
 export type ProviderCode = (typeof PROVIDER_CODES)[number];
@@ -228,15 +228,156 @@ const GCP_MAPPING: Mapping = {
   },
 };
 
+// Line types of a Cost and Usage Report that are not usage at a list price.
+const CUR_DISCOUNTS =
+  "'Credit', 'Refund', 'BundledDiscount', 'DistributorDiscount', 'EdpDiscount', 'PrivateRateDiscount', 'RiVolumeDiscount', 'SavingsPlanNegation'";
+const CUR_COMMITMENT_FEES = "'RIFee', 'SavingsPlanUpfrontFee', 'SavingsPlanRecurringFee'";
+
+/**
+ * AWS Cost and Usage Report (the export that existed before FOCUS). Billed cost is the unblended
+ * cost, which adds up to the invoice. Effective cost spreads commitments over the usage they cover,
+ * with AWS's documented amortisation rules; the unused part stays on the fee line. Columns differ
+ * per account and month; missing ones are empty. Tags (one column per tag key) are not read yet.
+ */
+// Discount, fee and tax lines carry only the product code, so the names AWS prints on usage lines are
+// filled in here; otherwise a discount would show up as a service of its own.
+const CUR_SERVICE_NAMES: Record<string, string> = {
+  ACM: 'AWS Certificate Manager',
+  AWSCloudFormation: 'AWS CloudFormation',
+  AWSCloudTrail: 'AWS CloudTrail',
+  AWSConfig: 'AWS Config',
+  AWSCostExplorer: 'AWS Cost Explorer',
+  AWSDataTransfer: 'AWS Data Transfer',
+  AWSGlue: 'AWS Glue',
+  AWSLambda: 'AWS Lambda',
+  AWSQueueService: 'Amazon Simple Queue Service',
+  AWSSecretsManager: 'AWS Secrets Manager',
+  AWSSecurityHub: 'AWS Security Hub',
+  AmazonCloudFront: 'Amazon CloudFront',
+  AmazonCloudWatch: 'AmazonCloudWatch',
+  AmazonDynamoDB: 'Amazon DynamoDB',
+  AmazonEC2: 'Amazon Elastic Compute Cloud',
+  AmazonECR: 'Amazon EC2 Container Registry (ECR)',
+  AmazonLightsail: 'Amazon Lightsail',
+  AmazonLocationService: 'Amazon Location Service',
+  AmazonRDS: 'Amazon Relational Database Service',
+  AmazonRegistrar: 'Amazon Registrar',
+  AmazonRoute53: 'Amazon Route 53',
+  AmazonS3: 'Amazon Simple Storage Service',
+  AmazonSES: 'Amazon Simple Email Service',
+  AmazonSNS: 'Amazon Simple Notification Service',
+  AmazonStates: 'AWS Step Functions',
+  AmazonVPC: 'Amazon Virtual Private Cloud',
+  PaymentCryptography: 'AWS Payment Cryptography',
+  awskms: 'AWS Key Management Service',
+};
+const sqlList = (values: string[]) => `[${values.map((v) => `'${v}'`).join(', ')}]`;
+
+const AWS_CUR_MAPPING: Mapping = {
+  input: [
+    'bill/PayerAccountId',
+    'lineItem/UsageAccountId',
+    'lineItem/LineItemType',
+    'lineItem/UsageStartDate',
+    'lineItem/UsageEndDate',
+    'lineItem/ProductCode',
+    'lineItem/AvailabilityZone',
+    'lineItem/ResourceId',
+    'lineItem/UsageAmount',
+    'lineItem/CurrencyCode',
+    'lineItem/UnblendedCost',
+    'lineItem/LineItemDescription',
+    'product/ProductName',
+    'product/productFamily',
+    'product/region',
+    'product/regionCode',
+    'product/sku',
+    'pricing/publicOnDemandCost',
+    'pricing/term',
+    'pricing/unit',
+    'reservation/EffectiveCost',
+    'reservation/ReservationARN',
+    'reservation/UnusedAmortizedUpfrontFeeForBillingPeriod',
+    'reservation/UnusedRecurringFee',
+    'savingsPlan/SavingsPlanARN',
+    'savingsPlan/SavingsPlanEffectiveCost',
+    'savingsPlan/TotalCommitmentToDate',
+    'savingsPlan/UsedCommitment',
+  ],
+  select: {
+    ...constants,
+    billing_account_id: '`bill/PayerAccountId`',
+    billing_account_name: "''",
+    sub_account_id: '`lineItem/UsageAccountId`',
+    sub_account_name: "''",
+    charge_period_start: timestamp('`lineItem/UsageStartDate`'),
+    charge_period_end: timestamp('`lineItem/UsageEndDate`'),
+    charge_date: `toDate(${timestamp('`lineItem/UsageStartDate`')})`,
+    charge_category: `multiIf(
+      \`lineItem/LineItemType\` = 'Tax', 'Tax',
+      \`lineItem/LineItemType\` = 'Refund', 'Adjustment',
+      \`lineItem/LineItemType\` = 'SavingsPlanNegation', 'Usage',
+      \`lineItem/LineItemType\` IN (${CUR_DISCOUNTS}), 'Credit',
+      \`lineItem/LineItemType\` = 'Fee' OR \`lineItem/LineItemType\` IN (${CUR_COMMITMENT_FEES}), 'Purchase',
+      'Usage')`,
+    charge_class: "''",
+    charge_description: '`lineItem/LineItemDescription`',
+    pricing_category: `multiIf(
+      \`lineItem/LineItemType\` IN ('DiscountedUsage', 'SavingsPlanCoveredUsage'), 'Committed',
+      \`pricing/term\` = 'Spot', 'Dynamic',
+      \`pricing/term\` = 'OnDemand', 'Standard',
+      '')`,
+    commitment_discount_id:
+      "if(`savingsPlan/SavingsPlanARN` != '', `savingsPlan/SavingsPlanARN`, `reservation/ReservationARN`)",
+    commitment_discount_type:
+      "multiIf(`savingsPlan/SavingsPlanARN` != '', 'Savings Plan', `reservation/ReservationARN` != '', 'Reserved', '')",
+    service_name: `if(\`product/ProductName\` != '', \`product/ProductName\`, transform(\`lineItem/ProductCode\`, ${sqlList(Object.keys(CUR_SERVICE_NAMES))}, ${sqlList(Object.values(CUR_SERVICE_NAMES))}, \`lineItem/ProductCode\`))`,
+    service_category: `multiIf(
+      \`lineItem/ProductCode\` IN ('AmazonEC2', 'AWSLambda', 'AmazonECS', 'AmazonEKS', 'AmazonLightsail', 'AWSElasticBeanstalk'), 'Compute',
+      \`lineItem/ProductCode\` IN ('AmazonS3', 'AmazonEFS', 'AmazonFSx', 'AmazonGlacier', 'AWSBackup', 'AmazonECR'), 'Storage',
+      \`lineItem/ProductCode\` IN ('AmazonRDS', 'AmazonDynamoDB', 'AmazonElastiCache', 'AmazonDocDB', 'AmazonNeptune'), 'Databases',
+      \`lineItem/ProductCode\` IN ('AmazonVPC', 'AmazonRoute53', 'AmazonCloudFront', 'AWSELB', 'AWSDataTransfer', 'AmazonApiGateway'), 'Networking',
+      \`lineItem/ProductCode\` IN ('AmazonRedshift', 'AmazonAthena', 'AWSGlue', 'AmazonKinesis', 'AmazonQuickSight'), 'Analytics',
+      \`lineItem/ProductCode\` IN ('AmazonCloudWatch', 'AWSCloudTrail', 'AWSConfig', 'AWSCostExplorer', 'AWSSystemsManager'), 'Management and Governance',
+      \`lineItem/ProductCode\` IN ('awskms', 'AWSSecretsManager', 'AmazonGuardDuty', 'awswaf', 'AWSSecurityHub'), 'Security',
+      'Other')`,
+    region_id: "if(`product/regionCode` != '', `product/regionCode`, `product/region`)",
+    availability_zone: '`lineItem/AvailabilityZone`',
+    resource_id: '`lineItem/ResourceId`',
+    resource_name: "''",
+    resource_type: '`product/productFamily`',
+    sku_id: '`product/sku`',
+    consumed_quantity: quantity('`lineItem/UsageAmount`'),
+    consumed_unit: '`pricing/unit`',
+    billing_currency: '`lineItem/CurrencyCode`',
+    billed_cost: money('`lineItem/UnblendedCost`'),
+    effective_cost: `multiIf(
+      \`lineItem/LineItemType\` = 'DiscountedUsage', ${money('`reservation/EffectiveCost`')},
+      \`lineItem/LineItemType\` = 'RIFee', ${money('`reservation/UnusedAmortizedUpfrontFeeForBillingPeriod`')} + ${money('`reservation/UnusedRecurringFee`')},
+      \`lineItem/LineItemType\` = 'Fee' AND \`reservation/ReservationARN\` != '', toDecimal128(0, 10),
+      \`lineItem/LineItemType\` = 'SavingsPlanCoveredUsage', ${money('`savingsPlan/SavingsPlanEffectiveCost`')},
+      \`lineItem/LineItemType\` = 'SavingsPlanRecurringFee', ${money('`savingsPlan/TotalCommitmentToDate`')} - ${money('`savingsPlan/UsedCommitment`')},
+      \`lineItem/LineItemType\` IN ('SavingsPlanNegation', 'SavingsPlanUpfrontFee'), toDecimal128(0, 10),
+      ${money('`lineItem/UnblendedCost`')})`,
+    list_cost: `multiIf(
+      \`lineItem/LineItemType\` IN (${CUR_DISCOUNTS}, ${CUR_COMMITMENT_FEES}), toDecimal128(0, 10),
+      \`lineItem/LineItemType\` = 'Fee' AND \`reservation/ReservationARN\` != '', toDecimal128(0, 10),
+      \`pricing/publicOnDemandCost\` != '', ${money('`pricing/publicOnDemandCost`')},
+      ${money('`lineItem/UnblendedCost`')})`,
+    tags: "CAST(map(), 'Map(String, String)')",
+  },
+};
+
 const MAPPINGS: Record<BillingFormat, Mapping> = {
   'focus-csv': FOCUS_MAPPING,
+  'aws-cur-csv': AWS_CUR_MAPPING,
   'gcp-csv': GCP_MAPPING,
 };
 
 /** The INSERT … SELECT … FROM input() statement for one format (exported for tests). */
 export function buildLoadQuery(format: BillingFormat): string {
   const mapping = MAPPINGS[format];
-  const structure = mapping.input.map((c) => `${c} String`).join(', ');
+  const structure = mapping.input.map((c) => `\`${c}\` String`).join(', ');
   const select = TARGET_COLUMNS.map((c) => `${mapping.select[c]} AS ${c}`).join(',\n  ');
   return [
     `INSERT INTO focus_line_items (${TARGET_COLUMNS.join(', ')})`,

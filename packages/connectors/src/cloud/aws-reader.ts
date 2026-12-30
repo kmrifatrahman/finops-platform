@@ -6,7 +6,7 @@ import {
   type ListObjectsV2CommandOutput,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { STSClient } from '@aws-sdk/client-sts';
+import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { type AwsConnectionConfig, awsConnectionConfigSchema } from '@finops/contracts';
 import { z } from 'zod';
 import {
@@ -16,6 +16,8 @@ import {
   type SourceConnection,
 } from '../billing/types.js';
 import { awsRoleArn } from '../onboarding/aws.js';
+import { curManifestKey, curManifestSchema } from './aws-cur.js';
+import { readOnlyClient } from './aws-guard.js';
 import { awsCustomerCredentials } from './credentials.js';
 import { compressionOf, safeFileName } from './files.js';
 
@@ -35,12 +37,52 @@ export interface AwsAccess {
 export function awsAccess(connection: SourceConnection, config: AwsConnectionConfig): AwsAccess {
   if (!connection.externalId) throw new Error('AWS connection without an external ID');
   const credentials = awsCustomerCredentials({
-    sts: new STSClient({ region: config.exportRegion }),
+    sts: readOnlyClient(new STSClient({ region: config.exportRegion })),
     roleArn: awsRoleArn(config),
     externalId: connection.externalId,
     connectionId: connection.id,
   });
-  return { s3: new S3Client({ region: config.exportRegion, credentials }), credentials };
+  const s3 = readOnlyClient(new S3Client({ region: config.exportRegion, credentials }));
+  return { s3, credentials };
+}
+
+/**
+ * Development only (AWS_ACCESS_MODE=login): reads with the developer's own AWS login instead of the
+ * customer role, for an account that has no CloudOpt role yet. The login must belong to the
+ * connection's account, and only read operations can be sent (readOnlyClient).
+ */
+export function awsLoginAccess(
+  _connection: SourceConnection,
+  config: AwsConnectionConfig,
+): AwsAccess {
+  const sts = readOnlyClient(new STSClient({ region: config.exportRegion }));
+  return {
+    s3: readOnlyClient(new S3Client({ region: config.exportRegion })),
+    credentials: async () => {
+      let account: string | undefined;
+      try {
+        account = (await sts.send(new GetCallerIdentityCommand({}))).Account;
+      } catch (error) {
+        throw awsLoginError(error);
+      }
+      checkLoginAccount(account, config);
+    },
+  };
+}
+
+export function awsLoginError(error: unknown): unknown {
+  if (!/Credentials|Token|Expired|Unauthorized/i.test(errorName(error))) return error;
+  return new BillingSourceError(
+    'The AWS login on this computer is missing or has expired. Sign in again with "aws login", then sync again.',
+    { cause: error },
+  );
+}
+
+export function checkLoginAccount(account: string | undefined, config: AwsConnectionConfig): void {
+  if (account === config.accountId) return;
+  throw new BillingSourceError(
+    `The AWS login on this computer does not belong to account ${config.accountId}. Sign in to that account, or correct the connection's account ID.`,
+  );
 }
 
 const manifestSchema = z.object({ dataFiles: z.array(z.string()).max(10_000) });
@@ -58,6 +100,7 @@ export function awsSourceError(
   step: 'assume-role' | 'list' | 'read',
   config: AwsConnectionConfig,
 ): unknown {
+  if (error instanceof BillingSourceError) return error;
   const name = errorName(error);
   const role = awsRoleArn(config);
   const bucket = `s3://${config.exportBucket}`;
@@ -87,9 +130,10 @@ export function awsSourceError(
 }
 
 /**
- * Reads AWS Data Exports (FOCUS 1.0, CSV gzip) from the customer's bucket. Each export writes a
- * manifest per billing month listing the current data files; we take the newest manifest and read
- * exactly the files it lists (older files of a restated month are ignored).
+ * Reads the customer's cost export from their bucket: AWS Data Exports (FOCUS 1.0, CSV gzip) or,
+ * where there is none, an existing Cost and Usage Report (aws-cur.ts). Both write a manifest per
+ * billing month listing the current data files; we take the newest manifest and read exactly the
+ * files it lists (older files of a restated month are ignored).
  */
 export function createAwsBillingReader(
   access: (connection: SourceConnection, config: AwsConnectionConfig) => AwsAccess = awsAccess,
@@ -115,6 +159,8 @@ export function createAwsBillingReader(
 
       // Find the newest manifest for the month, per export.
       const newest = new Map<string, { key: string; modified: number }>();
+      const curManifest = curManifestKey(prefix, billingPeriodStart);
+      const curReports = new Map<string, string>();
       let token: string | undefined;
       let scanned = 0;
       do {
@@ -131,8 +177,11 @@ export function createAwsBillingReader(
           throw awsSourceError(error, 'list', config);
         }
         for (const object of page.Contents ?? []) {
-          const match = object.Key ? manifestKey.exec(object.Key) : null;
-          if (!match?.[1] || !object.Key) continue;
+          if (!object.Key) continue;
+          const cur = curManifest.exec(object.Key);
+          if (cur?.[1]) curReports.set(cur[1], object.Key);
+          const match = manifestKey.exec(object.Key);
+          if (!match?.[1]) continue;
           const modified = object.LastModified?.getTime() ?? 0;
           const current = newest.get(match[1]);
           if (!current || modified > current.modified) {
@@ -143,33 +192,60 @@ export function createAwsBillingReader(
         token = page.IsTruncated ? page.NextContinuationToken : undefined;
       } while (token && scanned < MAX_KEYS_SCANNED);
 
-      if (newest.size === 0) return []; // nothing delivered for this month (yet)
-      if (newest.size > 1) {
+      // A FOCUS export wins over an older report: both hold the same costs, so never read both.
+      const found = newest.size > 0 ? [...newest.keys()] : [...curReports.keys()];
+      if (found.length === 0) return []; // nothing delivered for this month (yet)
+      if (found.length > 1) {
         throw new BillingSourceError(
-          `Several cost exports (${[...newest.keys()].join(', ')}) deliver to ${where}. Keep one FOCUS export there, or give each its own prefix, so costs are not counted twice.`,
+          `Several cost exports (${found.join(', ')}) deliver to ${where}. Keep one export there, or give each its own prefix, so costs are not counted twice.`,
+        );
+      }
+      const used = new Set<string>();
+      const file = (key: string, format: BillingFile['format']): BillingFile => ({
+        name: safeFileName(key, used),
+        format,
+        compression: compressionOf(key, where),
+        open: () => openObject(s3, config, key),
+      });
+
+      const [curKey] = curReports.values();
+      if (newest.size === 0 && curKey) {
+        const report = curManifestSchema.safeParse(parseJson(await readText(s3, config, curKey)));
+        if (!report.success) {
+          throw new BillingSourceError(
+            `The report manifest ${curKey} in ${where} could not be read.`,
+          );
+        }
+        const { bucket, reportKeys } = report.data;
+        return reportKeys.map((key) =>
+          file(
+            keyInExport(`s3://${bucket}/${key}`, config.exportBucket, prefix, where),
+            'aws-cur-csv',
+          ),
         );
       }
       const [manifest] = newest.values();
       if (!manifest) return [];
-      const parsed = manifestSchema.safeParse(JSON.parse(await readText(s3, config, manifest.key)));
+      const parsed = manifestSchema.safeParse(parseJson(await readText(s3, config, manifest.key)));
       if (!parsed.success) {
         throw new BillingSourceError(
           `The export manifest ${manifest.key} in ${where} could not be read.`,
         );
       }
 
-      const used = new Set<string>();
-      return parsed.data.dataFiles.map((uri) => {
-        const key = keyInExport(uri, config.exportBucket, prefix, where);
-        return {
-          name: safeFileName(key, used),
-          format: 'focus-csv' as const,
-          compression: compressionOf(key, where),
-          open: () => openObject(s3, config, key),
-        };
-      });
+      return parsed.data.dataFiles.map((uri) =>
+        file(keyInExport(uri, config.exportBucket, prefix, where), 'focus-csv'),
+      );
     },
   };
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined; // refused by the schema, with a message naming the file
+  }
 }
 
 function escapeRegExp(text: string): string {

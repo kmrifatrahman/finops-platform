@@ -2,7 +2,20 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { resolveFromWorkspace, type SchedulerQueue, startSchedules } from './runtime.js';
+import {
+  billingSource,
+  resolveFromWorkspace,
+  type SchedulerQueue,
+  startSchedules,
+} from './runtime.js';
+
+describe('billingSource', () => {
+  it('uses generated data unless cloud mode is chosen', () => {
+    const env = { AWS_ACCESS_MODE: 'role' as const, AZURE_PLATFORM_CLIENT_ID: undefined };
+    expect(billingSource({ ...env, INGESTION_SOURCE: 'sample' }).kind).toBe('sample');
+    expect(billingSource({ ...env, INGESTION_SOURCE: 'cloud' }).kind).toBe('cloud');
+  });
+});
 
 describe('resolveFromWorkspace', () => {
   it('resolves relative paths from the folder holding pnpm-workspace.yaml', async () => {

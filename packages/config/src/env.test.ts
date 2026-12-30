@@ -62,4 +62,21 @@ describe('loadEnv', () => {
     expect(env.INGESTION_INTERVAL_HOURS).toBe(6);
     expect(env.RAW_STORE_DIR).toBe('.data/raw');
   });
+
+  it('allows a personal AWS login in development only', () => {
+    const source = {
+      REDIS_URL: 'redis://localhost:6379',
+      DATABASE_WORKER_URL: 'postgres://finops_worker:secret@localhost:5432/finops',
+      CLICKHOUSE_URL: 'http://localhost:8123',
+      CLICKHOUSE_DB: 'finops',
+      CLICKHOUSE_INGEST_PASSWORD: 'secret',
+      AWS_ACCESS_MODE: 'login',
+    };
+    expect(
+      loadEnv(workerEnvSchema, { source: { ...source, NODE_ENV: 'development' } }).AWS_ACCESS_MODE,
+    ).toBe('login');
+    expect(() =>
+      loadEnv(workerEnvSchema, { source: { ...source, NODE_ENV: 'production' } }),
+    ).toThrow(EnvValidationError);
+  });
 });

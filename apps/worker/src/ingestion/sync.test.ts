@@ -3,7 +3,13 @@ import { BillingSourceError, type BillingFile, type BillingSource } from '@finop
 import { describe, expect, it, vi } from 'vitest';
 import { type RawKey, type RawStore } from './raw-store.js';
 import { type IngestionRepository, type RunWithConnection } from './repository.js';
-import { INTERNAL_FAILURE_MESSAGE, type Loader, onSyncJobGaveUp, syncConnection } from './sync.js';
+import {
+  INTERNAL_FAILURE_MESSAGE,
+  type Loader,
+  NO_FILES_MESSAGE,
+  onSyncJobGaveUp,
+  syncConnection,
+} from './sync.js';
 
 const RUN = 'e0000000-0000-4000-8000-000000000001';
 const now = () => new Date('2026-12-15T10:00:00Z');
@@ -120,11 +126,31 @@ describe('syncConnection', () => {
     expect(result).toMatchObject({ periods: ['2026-11-01', '2026-12-01'] });
   });
 
-  it('skips months without files', async () => {
-    const t = setup({ files: () => [] });
+  it('skips months without files and reports only the months it loaded', async () => {
+    const t = setup({
+      files: (period) =>
+        period === '2026-12-01'
+          ? [
+              {
+                name: 'f.csv',
+                format: 'focus-csv',
+                compression: 'none',
+                open: () => Promise.resolve(Readable.from(['x'])),
+              },
+            ]
+          : [],
+    });
     const result = await syncConnection(t.deps, attempt());
-    expect(result).toMatchObject({ status: 'succeeded', rowsLoaded: 0 });
-    expect(t.loader.finalize).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 'succeeded', periods: ['2026-12-01'], rowsLoaded: 100 });
+    expect(t.loader.finalize).toHaveBeenCalledTimes(1);
+  });
+
+  // Regression (30 Dec): it was shown as healthy with 0 rows, and used up the three-month backfill.
+  it('fails with a plain message when there are no files at all', async () => {
+    const t = setup({ files: () => [] });
+    await expect(syncConnection(t.deps, attempt(3))).rejects.toThrow(NO_FILES_MESSAGE);
+    expect(t.repo.markConnectionSynced).not.toHaveBeenCalled();
+    expect(t.repo.markFailed).toHaveBeenCalledWith(RUN, expect.any(String), NO_FILES_MESSAGE);
   });
 
   it('does nothing for a run that already finished', async () => {

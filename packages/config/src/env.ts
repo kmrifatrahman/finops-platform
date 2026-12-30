@@ -47,25 +47,36 @@ export const webEnvSchema = baseEnvSchema.extend({
   SESSION_SECRET: z.string().min(32),
 });
 
-export const workerEnvSchema = baseEnvSchema.extend({
-  REDIS_URL: z.url(),
-  WORKER_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).default(30_000),
-  /** finops_worker: reads connections of every tenant, records ingestion runs (ADR-020). */
-  DATABASE_WORKER_URL: z.url(),
-  CLICKHOUSE_URL: z.url(),
-  CLICKHOUSE_DB: z.string().min(1),
-  CLICKHOUSE_INGEST_USER: z.string().min(1).default('finops_ingest'),
-  CLICKHOUSE_INGEST_PASSWORD: z.string().min(1),
-  /** `sample`: generated development data (ADR-017/020); `cloud`: the customer's real exports. */
-  INGESTION_SOURCE: z.enum(['sample', 'cloud']).default('sample'),
-  INGESTION_INTERVAL_HOURS: z.coerce.number().int().min(1).max(24).default(6),
-  /** Raw billing files as downloaded; relative paths resolve from the workspace root. */
-  RAW_STORE_DIR: z.string().min(1).default('.data/raw'),
-  /** ECB daily reference rates (CSV). Public data; no credentials. */
-  ECB_RATES_URL: z
-    .url()
-    .default('https://data-api.ecb.europa.eu/service/data/EXR/D..EUR.SP00.A?format=csvdata'),
-});
+export const workerEnvSchema = baseEnvSchema
+  .extend({
+    REDIS_URL: z.url(),
+    WORKER_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).default(30_000),
+    /** finops_worker: reads connections of every tenant, records ingestion runs (ADR-020). */
+    DATABASE_WORKER_URL: z.url(),
+    CLICKHOUSE_URL: z.url(),
+    CLICKHOUSE_DB: z.string().min(1),
+    CLICKHOUSE_INGEST_USER: z.string().min(1).default('finops_ingest'),
+    CLICKHOUSE_INGEST_PASSWORD: z.string().min(1),
+    /** `sample`: generated development data (ADR-017/020); `cloud`: the customer's real exports. */
+    INGESTION_SOURCE: z.enum(['sample', 'cloud']).default('sample'),
+    /**
+     * How `cloud` reaches AWS. `role`: the customer's read-only role. `login`: the developer's own AWS
+     * login (`aws login`, AWS_PROFILE), for a development account without the CloudOpt role.
+     */
+    AWS_ACCESS_MODE: z.enum(['role', 'login']).default('role'),
+    AZURE_PLATFORM_CLIENT_ID: optionalString,
+    INGESTION_INTERVAL_HOURS: z.coerce.number().int().min(1).max(24).default(6),
+    /** Raw billing files as downloaded; relative paths resolve from the workspace root. */
+    RAW_STORE_DIR: z.string().min(1).default('.data/raw'),
+    /** ECB daily reference rates (CSV). Public data; no credentials. */
+    ECB_RATES_URL: z
+      .url()
+      .default('https://data-api.ecb.europa.eu/service/data/EXR/D..EUR.SP00.A?format=csvdata'),
+  })
+  .refine((env) => env.NODE_ENV !== 'production' || env.AWS_ACCESS_MODE === 'role', {
+    path: ['AWS_ACCESS_MODE'],
+    error: 'login is for development only',
+  });
 
 /** Migrations and seeding run as the database owner (DATABASE_URL), never as the app role. */
 export const dbAdminEnvSchema = baseEnvSchema.extend({

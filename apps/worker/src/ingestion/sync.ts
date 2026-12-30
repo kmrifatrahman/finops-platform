@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { type Readable } from 'node:stream';
-import { BillingSourceError, type BillingSource, decodedBody } from '@finops/connectors';
+import {
+  type BillingFile,
+  BillingSourceError,
+  type BillingSource,
+  decodedBody,
+} from '@finops/connectors';
 import { type Logger } from 'pino';
 import { errorMessage } from '../error-message.js';
 import { periodsToSync } from './periods.js';
@@ -15,7 +20,7 @@ export interface Loader {
     billingPeriodStart: string;
     loadId: string;
     provider: 'aws' | 'azure' | 'gcp';
-    format: 'focus-csv' | 'gcp-csv';
+    format: BillingFile['format'];
     body: Readable;
   }): Promise<void>;
   finalize(
@@ -64,6 +69,10 @@ export function userFacingError(error: unknown): string {
     : INTERNAL_FAILURE_MESSAGE;
 }
 
+/** A sync that finds nothing is not a success: the export is missing, elsewhere or not there yet. */
+export const NO_FILES_MESSAGE =
+  'No billing files were found for this connection. A new cost export can take up to 24 hours to arrive; otherwise check the location of the export. CloudOpt checks again automatically.';
+
 /** Thrown inside the sync when the connection was deleted meanwhile; ends the run quietly. */
 class ConnectionDeleted extends Error {}
 
@@ -85,6 +94,7 @@ export async function syncConnection(deps: SyncDeps, attempt: SyncAttempt): Prom
 
   try {
     const periods = periodsToSync(now(), connection.lastSyncAt === null);
+    const loaded: string[] = [];
     let rowsLoaded = 0;
     for (const billingPeriodStart of periods) {
       const slice = {
@@ -112,19 +122,22 @@ export async function syncConnection(deps: SyncDeps, attempt: SyncAttempt): Prom
         // still slips through is removed by the purge of the deleted connection (ADR-020).
         if (!(await repo.connectionExists(connection.id))) throw new ConnectionDeleted();
         rowsLoaded += await loader.finalize(slice, loadId);
+        loaded.push(billingPeriodStart);
       } catch (error) {
         await loader.discard(slice, loadId).catch(() => undefined);
         throw error;
       }
     }
-    await repo.markSucceeded(attempt.runId, periods, rowsLoaded);
+    // Also keeps lastSyncAt empty, so the first sync that does find files still backfills.
+    if (loaded.length === 0) throw new BillingSourceError(NO_FILES_MESSAGE);
+    await repo.markSucceeded(attempt.runId, loaded, rowsLoaded);
     await repo.markConnectionSynced(connection.id);
     await deps.invalidateTenant(connection.tenantId);
     logger.info(
-      { runId: attempt.runId, connectionId: connection.id, periods, rowsLoaded },
+      { runId: attempt.runId, connectionId: connection.id, periods: loaded, rowsLoaded },
       'connection synced',
     );
-    return { status: 'succeeded', periods, rowsLoaded };
+    return { status: 'succeeded', periods: loaded, rowsLoaded };
   } catch (error) {
     if (error instanceof ConnectionDeleted) {
       logger.info(

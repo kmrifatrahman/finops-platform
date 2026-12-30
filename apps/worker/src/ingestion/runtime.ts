@@ -11,7 +11,7 @@ import {
   TenantCache,
 } from '@finops/analytics';
 import { throttledErrorLog, type WorkerEnv } from '@finops/config';
-import { type BillingSource, createSampleSource } from '@finops/connectors';
+import { type BillingSource, createCloudSource, createSampleSource } from '@finops/connectors';
 import {
   INGESTION_QUEUE,
   SYNC_CONNECTION_JOB,
@@ -36,6 +36,9 @@ import { onSyncJobGaveUp, syncConnection } from './sync.js';
 export const PLAN_INGESTION_JOB = 'plan-ingestion';
 export const REFRESH_FX_JOB = 'refresh-fx-rates';
 export const MAINTAIN_INGESTION_JOB = 'maintain-ingestion';
+/** Removes the data of deleted connections; often, because until then the dashboard still shows it. */
+export const PURGE_CONNECTIONS_JOB = 'purge-connections';
+const PURGE_EVERY_MS = 20_000;
 const MAINTAIN_EVERY_MS = 5 * 60 * 1000;
 
 /** The scheduler part of a BullMQ queue that startSchedules needs (a Queue in production). */
@@ -87,11 +90,14 @@ export function resolveFromWorkspace(dir: string, start = process.cwd()): string
   }
 }
 
-function billingSource(kind: WorkerEnv['INGESTION_SOURCE']): BillingSource {
-  if (kind === 'sample') return createSampleSource();
-  throw new Error(
-    'INGESTION_SOURCE=cloud is not available yet: the AWS, Azure and GCP readers arrive in Phase 2 Step 3.',
-  );
+export function billingSource(
+  env: Pick<WorkerEnv, 'INGESTION_SOURCE' | 'AWS_ACCESS_MODE' | 'AZURE_PLATFORM_CLIENT_ID'>,
+): BillingSource {
+  if (env.INGESTION_SOURCE === 'sample') return createSampleSource();
+  return createCloudSource({
+    awsAccessMode: env.AWS_ACCESS_MODE,
+    azurePlatformClientId: env.AZURE_PLATFORM_CLIENT_ID,
+  });
 }
 
 /** Starts the ingestion queue, its worker and its schedules. Returns a function that stops them. */
@@ -118,7 +124,7 @@ export async function startIngestion(
       http_headers_progress_interval_ms: '20000',
     },
   });
-  const source = billingSource(env.INGESTION_SOURCE);
+  const source = billingSource(env);
   const rawStore = new LocalDiskRawStore(resolveFromWorkspace(env.RAW_STORE_DIR));
   const cache = new TenantCache(connection);
 
@@ -171,15 +177,16 @@ export async function startIngestion(
           const recovered = await recoverRuns({ repo, enqueue });
           if (recovered.requeued + recovered.stale > 0)
             logger.info(recovered, 'ingestion runs recovered');
-          const purged = await purgeDeletedConnections({
+          return recovered;
+        }
+        case PURGE_CONNECTIONS_JOB:
+          return purgeDeletedConnections({
             repo,
             rawStore,
             purgeAnalytics: (target) => purgeConnectionData(ch, target),
             invalidateTenant: (tenantId) => cache.invalidateTenant(tenantId),
             logger,
           });
-          return { ...recovered, ...purged };
-        }
         case REFRESH_FX_JOB:
           return refreshFxRates(env.ECB_RATES_URL, {
             latestRateDate: async () => {
@@ -231,6 +238,11 @@ export async function startIngestion(
       name: REFRESH_FX_JOB,
       everyMs: 24 * hourly,
       opts: { attempts: 3, backoff: { type: 'exponential', delay: 60_000 }, removeOnComplete: 20 },
+    },
+    {
+      name: PURGE_CONNECTIONS_JOB,
+      everyMs: PURGE_EVERY_MS,
+      opts: { removeOnComplete: 5, removeOnFail: 100 },
     },
     {
       name: MAINTAIN_INGESTION_JOB,

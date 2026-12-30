@@ -168,7 +168,7 @@ export function awsOnboarding(
       `Sign in to AWS account ${c.accountId} with permission to create IAM roles and S3 buckets.`,
       'Deploy the CloudFormation template below, for example: aws cloudformation deploy ' +
         '--template-file cloudopt-aws.json --stack-name cloudopt-readonly --capabilities CAPABILITY_NAMED_IAM',
-      'In Billing and Cost Management → Data Exports (us-east-1), create a "FOCUS" export in Parquet, ' +
+      'In Billing and Cost Management → Data Exports (us-east-1), create a "FOCUS" export as CSV with GZIP compression, ' +
         `delivered to s3://${c.exportBucket}/${c.exportPrefix}/, refreshed daily.`,
       `CloudOpt will assume ${awsRoleArn(c)} with external ID ${externalId}. ` +
         'The first export can take up to 24 hours to appear; then use "Test connection".',

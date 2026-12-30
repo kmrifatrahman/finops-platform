@@ -2,7 +2,7 @@ import { type Readable } from 'node:stream';
 import { type CloudProvider } from '@finops/contracts';
 
 /** File layouts the loader understands (see @finops/analytics ingest). */
-export type BillingFileFormat = 'focus-csv' | 'gcp-csv';
+export type BillingFileFormat = 'focus-csv' | 'aws-cur-csv' | 'gcp-csv';
 
 /** What a billing source needs to know about a connection. Identifiers only, never credentials. */
 export interface SourceConnection {

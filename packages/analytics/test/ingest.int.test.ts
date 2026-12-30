@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  type BillingFormat,
   discardLoad,
   finalizeLoad,
   type LoadSlice,
@@ -45,7 +46,7 @@ const slice = (tenantId: string, connectionId: string): LoadSlice => ({
   billingPeriodStart: '2026-11-01',
 });
 
-async function load(s: LoadSlice, body: Readable, format: 'focus-csv' | 'gcp-csv' = 'focus-csv') {
+async function load(s: LoadSlice, body: Readable, format: BillingFormat = 'focus-csv') {
   const loadId = randomUUID();
   await loadBillingFile(ch.ingest, {
     ...s,
@@ -240,6 +241,54 @@ describe('exchange rates', () => {
     expect(rates).toEqual([
       { rate_date: '2026-11-03', currency: 'GBP', units_per_eur: '0.8571' },
       { rate_date: '2026-11-03', currency: 'USD', units_per_eur: '1.0842' },
+    ]);
+  });
+});
+
+describe('loading an older AWS Cost and Usage Report', () => {
+  const CUR_CONN = 'c0000000-0000-4000-8000-0000000000a3';
+  const header =
+    'identity/LineItemId,bill/PayerAccountId,lineItem/UsageAccountId,lineItem/LineItemType,lineItem/UsageStartDate,lineItem/UsageEndDate,lineItem/ProductCode,lineItem/UsageAmount,lineItem/CurrencyCode,lineItem/UnblendedCost,product/ProductName,product/regionCode,pricing/publicOnDemandCost,reservation/EffectiveCost,reservation/ReservationARN,reservation/UnusedAmortizedUpfrontFeeForBillingPeriod,reservation/UnusedRecurringFee,savingsPlan/SavingsPlanARN,savingsPlan/SavingsPlanEffectiveCost,savingsPlan/TotalCommitmentToDate,savingsPlan/UsedCommitment';
+  const line = (type: string, cost: string, rest = ',,,,,,,,') =>
+    `x,111111111111,222222222222,${type},2026-11-03T00:00:00Z,2026-11-03T01:00:00Z,AmazonEC2,1,USD,${cost},Amazon Elastic Compute Cloud,eu-west-1${rest}`;
+
+  it('bills what AWS invoices and spreads commitments over the usage they cover', async () => {
+    const rows = [
+      line('Usage', '10', ',12,,,,,,,,'),
+      line('DiscountedUsage', '0', ',5,3,arn:ri,,,,,,'),
+      line('RIFee', '40', ',,,arn:ri,1,2,,,,'),
+      line('Fee', '100', ',,,arn:ri,,,,,,'),
+      line('SavingsPlanCoveredUsage', '8', ',8,,,,,arn:sp,6,,'),
+      line('SavingsPlanNegation', '-8', ',,,,,,arn:sp,,,'),
+      line('SavingsPlanRecurringFee', '7', ',,,,,,arn:sp,,7,6.5'),
+      // AWS leaves the product name out on discount lines.
+      line('DistributorDiscount', '-1.0000000001', ',,,,,,,,,').replace(
+        'Amazon Elastic Compute Cloud',
+        '',
+      ),
+      line('Tax', '2', ',,,,,,,,,'),
+    ];
+    const result = await load(slice(A, CUR_CONN), csv([header, ...rows]), 'aws-cur-csv');
+    expect(result.rows).toBe(9);
+    const total = await totals(A, CUR_CONN);
+    expect(total.billed).toBeCloseTo(10 + 40 + 100 + 8 - 8 + 7 - 1.0000000001 + 2, 9);
+    // usage + reserved usage + unused reservation + covered usage + unused commitment - discount + tax
+    expect(total.effective).toBeCloseTo(10 + 3 + 3 + 6 + 0.5 - 1.0000000001 + 2, 9);
+
+    const categories = await ch.admin
+      .query({
+        query: `SELECT charge_category AS c, toString(sum(list_cost)) AS list, any(service_category) AS s, any(region_id) AS r, groupUniqArray(service_name) AS n
+                FROM focus_line_items WHERE connection_id = {c:UUID} GROUP BY c ORDER BY c`,
+        query_params: { c: CUR_CONN },
+        format: 'JSONEachRow',
+      })
+      .then((r) => r.json<Record<string, unknown>>());
+    const n = ['Amazon Elastic Compute Cloud'];
+    expect(categories).toEqual([
+      { c: 'Credit', list: '0', s: 'Compute', r: 'eu-west-1', n },
+      { c: 'Purchase', list: '0', s: 'Compute', r: 'eu-west-1', n },
+      { c: 'Tax', list: '2', s: 'Compute', r: 'eu-west-1', n },
+      { c: 'Usage', list: '25', s: 'Compute', r: 'eu-west-1', n },
     ]);
   });
 });

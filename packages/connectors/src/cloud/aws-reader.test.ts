@@ -3,7 +3,13 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { type GetObjectCommand, type ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { describe, expect, it, vi } from 'vitest';
 import { BillingSourceError, type SourceConnection } from '../billing/types.js';
-import { type AwsAccess, createAwsBillingReader, type S3Like } from './aws-reader.js';
+import {
+  type AwsAccess,
+  awsLoginError,
+  checkLoginAccount,
+  createAwsBillingReader,
+  type S3Like,
+} from './aws-reader.js';
 
 const connection: SourceConnection = {
   id: 'c0000000-0000-4000-8000-0000000000a1',
@@ -149,6 +155,83 @@ describe('AWS billing reader', () => {
       },
     });
     await expect(reader(s3).listFiles(connection, '2026-11-01')).rejects.toThrow(/Parquet format/);
+  });
+
+  describe('older Cost and Usage Reports', () => {
+    const report = 'cloudopt/focus/hourly';
+    const month = `${report}/20261101-20261201`;
+    const part = `${month}/20261202T035502Z/hourly-00001.csv.gz`;
+    const curManifest = (keys: string[], bucket = 'acme-cur') =>
+      JSON.stringify({ bucket, contentType: 'text/csv', reportKeys: keys });
+
+    it('reads the current version of the month from the top-level manifest', async () => {
+      const s3 = fakeS3({
+        [`${month}/hourly-Manifest.json`]: { body: curManifest([part]) },
+        [`${month}/20261201T033512Z/hourly-Manifest.json`]: { body: curManifest(['old']) },
+        [`${month}/20261201T033512Z/hourly-00001.csv.gz`]: { body: gz('old') },
+        [part]: { body: gz('a\n1\n') },
+        [`${report}/20261201-20270101/hourly-Manifest.json`]: { body: curManifest(['other']) },
+      });
+      const files = await reader(s3).listFiles(connection, '2026-11-01');
+      expect(files.map((f) => [f.name, f.format, f.compression])).toEqual([
+        ['hourly-00001.csv.gz', 'aws-cur-csv', 'gzip'],
+      ]);
+    });
+
+    it('finds December, whose report month ends in the next year', async () => {
+      const december = `${report}/20261201-20270101`;
+      const s3 = fakeS3({
+        [`${december}/hourly-Manifest.json`]: { body: curManifest([`${december}/x/a.csv.gz`]) },
+      });
+      expect(await reader(s3).listFiles(connection, '2026-12-01')).toHaveLength(1);
+    });
+
+    it('prefers a FOCUS export, so the same costs are never read twice', async () => {
+      const s3 = fakeS3({
+        [`${month}/hourly-Manifest.json`]: { body: curManifest([part]) },
+        [`${base}/metadata/BILLING_PERIOD=2026-11/focus-export-Manifest.json`]: {
+          body: manifest(['BILLING_PERIOD=2026-11/focus-export-00001.csv.gz']),
+        },
+      });
+      const files = await reader(s3).listFiles(connection, '2026-11-01');
+      expect(files.map((f) => f.format)).toEqual(['focus-csv']);
+    });
+
+    it('refuses two reports, other buckets, Parquet and broken manifests', async () => {
+      const at = (body: string) => fakeS3({ [`${month}/hourly-Manifest.json`]: { body } });
+      const read = (s3: S3Like) => reader(s3).listFiles(connection, '2026-11-01');
+      await expect(
+        read(
+          fakeS3({
+            [`${month}/hourly-Manifest.json`]: { body: curManifest([part]) },
+            'cloudopt/focus/daily/20261101-20261201/daily-Manifest.json': { body: curManifest([]) },
+          }),
+        ),
+      ).rejects.toThrow(/Several cost exports/);
+      await expect(read(at(curManifest([part], 'other')))).rejects.toThrow(/points outside/);
+      await expect(read(at(curManifest(['elsewhere/a.csv.gz'])))).rejects.toThrow(/points outside/);
+      await expect(read(at(curManifest([`${month}/a.snappy.parquet`])))).rejects.toThrow(/Parquet/);
+      await expect(read(at('not json'))).rejects.toThrow(/could not be read/);
+    });
+  });
+
+  describe("a developer's own login", () => {
+    const config = { accountId: '111122223333' } as Parameters<typeof checkLoginAccount>[1];
+    it("must belong to the connection's account", () => {
+      expect(() => {
+        checkLoginAccount('111122223333', config);
+      }).not.toThrow();
+      expect(() => {
+        checkLoginAccount('999999999999', config);
+      }).toThrow(/does not belong to account 111122223333/);
+    });
+
+    it('asks to sign in again when it is missing or expired; other failures pass through', () => {
+      const named = (name: string) => Object.assign(new Error(name), { name });
+      for (const name of ['CredentialsProviderError', 'ExpiredToken', 'InvalidClientTokenId'])
+        expect(awsLoginError(named(name))).toBeInstanceOf(BillingSourceError);
+      expect(awsLoginError(named('TimeoutError'))).not.toBeInstanceOf(BillingSourceError);
+    });
   });
 
   describe('names what the customer has to fix', () => {

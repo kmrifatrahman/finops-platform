@@ -113,7 +113,7 @@ export function azureOnboarding(
         `--subscription ${c.subscriptionId} --location ${c.location} --template-file cloudopt-azure.bicep ` +
         '--parameters platformPrincipalId=<object ID from the previous step>',
       `In Cost Management → Exports, with subscription ${c.subscriptionId} as the scope, create a daily ` +
-        '"Cost and usage details (FOCUS)" export to storage ' +
+        '"Cost and usage details (FOCUS)" export (file type CSV, compression Gzip) to storage ' +
         `account ${c.storageAccount}, container ${c.container}, directory ${c.exportDirectory}.`,
       'When the first export has run, use "Test connection".',
     ],
