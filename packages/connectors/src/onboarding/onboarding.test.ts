@@ -58,7 +58,7 @@ interface Statement {
 }
 type Resources = Record<string, { Type: string; Properties: Record<string, unknown> }>;
 
-const READ_ONLY_ACTION = /^[a-z0-9-]+:(Get|List|Describe)[A-Za-z*]*$/;
+const READ_ONLY_ACTION = /^[a-z0-9-]+:(Get|List|Describe|View)[A-Za-z*]*$/;
 
 describe('AWS template', () => {
   const resources = awsCloudFormation(AWS.config, AWS.externalId, PLATFORM).Resources as Resources;
@@ -74,6 +74,23 @@ describe('AWS template', () => {
     });
     expect(actions.length).toBeGreaterThan(5);
     for (const action of actions) expect(action).toMatch(READ_ONLY_ACTION);
+  });
+
+  it('reads files only in the export location, never resource contents elsewhere', () => {
+    const everywhere = role.Policies.flatMap((p) => p.PolicyDocument.Statement)
+      .filter((s) => (s as { Resource?: unknown }).Resource === '*')
+      .flatMap((s) => s.Action);
+    for (const contents of [
+      's3:GetObject',
+      'logs:GetLogEvents',
+      'ssm:GetParameter',
+      's3:*',
+      'ec2:*',
+    ])
+      expect(everywhere).not.toContain(contents);
+    expect(everywhere.join()).not.toMatch(/secretsmanager|kms:|dynamodb/);
+    // IAM allows at most 10,240 characters of inline policies on a role.
+    expect(JSON.stringify(role.Policies).length).toBeLessThan(9_000);
   });
 
   it('can only be assumed by the platform principal with the external id', () => {

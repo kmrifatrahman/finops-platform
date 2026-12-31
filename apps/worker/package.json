@@ -9,7 +9,8 @@
     "start": "node --import ./dist/otel.js dist/main.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration"
   },
   "dependencies": {
     "@clickhouse/client": "1.26.0",
@@ -18,6 +19,7 @@
     "@finops/connectors": "workspace:*",
     "@finops/contracts": "workspace:*",
     "@finops/db": "workspace:*",
+    "@finops/recommendations": "workspace:*",
     "@opentelemetry/auto-instrumentations-node": "0.84.1",
     "@opentelemetry/sdk-node": "0.302.0",
     "bullmq": "6.7.14",

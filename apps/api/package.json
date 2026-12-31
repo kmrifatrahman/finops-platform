@@ -21,6 +21,7 @@
     "@finops/connectors": "workspace:*",
     "@finops/contracts": "workspace:*",
     "@finops/db": "workspace:*",
+    "@finops/recommendations": "workspace:*",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-fastify": "12.6.3",

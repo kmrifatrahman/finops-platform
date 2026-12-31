@@ -10,6 +10,7 @@ import {
   loadEcbRates,
   purgeConnectionData,
 } from '../src/ingest.js';
+import { connectionResourceCosts } from '../src/resource-costs.js';
 import { runTenantQuery } from '../src/tenant-query.js';
 import { startClickHouse, type TestClickHouse } from './clickhouse.js';
 
@@ -290,5 +291,68 @@ describe('loading an older AWS Cost and Usage Report', () => {
       { c: 'Tax', list: '2', s: 'Compute', r: 'eu-west-1', n },
       { c: 'Usage', list: '25', s: 'Compute', r: 'eu-west-1', n },
     ]);
+  });
+});
+
+describe('costs per resource', () => {
+  const CONN = 'c0000000-0000-4000-8000-0000000000c1';
+  const HEADER =
+    'bill/PayerAccountId,lineItem/UsageAccountId,lineItem/LineItemType,lineItem/UsageStartDate,lineItem/UsageEndDate,lineItem/ProductCode,lineItem/ResourceId,lineItem/CurrencyCode,lineItem/UnblendedCost,lineItem/LineItemDescription,product/productFamily,pricing/term,reservation/EffectiveCost,reservation/ReservationARN,reservation/UnusedAmortizedUpfrontFeeForBillingPeriod,reservation/UnusedRecurringFee';
+  const line = (
+    type: string,
+    day: string,
+    resource: string,
+    cost: number,
+    over: {
+      d?: string;
+      family?: string;
+      term?: string;
+      effective?: number;
+      ri?: string;
+      unused?: number;
+    } = {},
+  ) =>
+    // prettier-ignore
+    `1,1,${type},2026-11-${day}T00:00:00Z,2026-11-${day}T01:00:00Z,AmazonEC2,${resource},USD,${String(cost)},${over.d ?? 'x'},${over.family ?? ''},${over.term ?? ''},${String(over.effective ?? '')},${over.ri ?? ''},0,${String(over.unused ?? '')}`;
+
+  it('splits server hours into on demand and reserved, and finds unused reservations', async () => {
+    const compute = { family: 'Compute Instance' };
+    await load(
+      slice(A, CONN),
+      csv([
+        HEADER,
+        line('Usage', '10', 'i-1', 4, { ...compute, term: 'OnDemand' }),
+        line('Usage', '11', 'i-1', 1, { d: 'data transfer' }),
+        line('DiscountedUsage', '11', 'i-2', 0, { ...compute, term: 'Reserved', effective: 3, ri: 'arn:ri-1' }), // prettier-ignore
+        line('RIFee', '01', '', 20, { d: 'USD 0.02 hourly fee', ri: 'arn:ri-1', unused: 7 }),
+        line('Tax', '10', 'i-1', 9),
+        line('Usage', '30', 'i-1', 100), // the newest day is not complete yet
+      ]),
+      'aws-cur-csv',
+    );
+    // A half-finished newer load must not be used, or added to the complete one.
+    await loadBillingFile(ch.ingest, {
+      ...slice(A, CONN),
+      loadId: randomUUID(),
+      provider: 'aws',
+      format: 'aws-cur-csv',
+      body: csv([HEADER, line('Usage', '10', 'i-1', 4)]),
+    });
+
+    const costs = await connectionResourceCosts(ch.ingest, { tenantId: A, connectionId: CONN });
+    expect(costs?.currency).toBe('USD');
+    expect(costs?.resources).toEqual([
+      { id: 'i-1', total: 5, computeOnDemand: 4, computeCommitted: 0 },
+      { id: 'i-2', total: 3, computeOnDemand: 0, computeCommitted: 3 },
+    ]);
+    expect(costs?.unusedCommitments).toMatchObject([
+      { id: 'arn:ri-1', cost: 7, period: '2026-11-01', description: 'USD 0.02 hourly fee' },
+    ]);
+  });
+
+  it('knows nothing without a bill, or for another tenant', async () => {
+    expect(
+      await connectionResourceCosts(ch.ingest, { tenantId: B, connectionId: CONN }),
+    ).toBeNull();
   });
 });

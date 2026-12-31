@@ -17,6 +17,7 @@ import { CostsModule } from './modules/costs/index.js';
 import { HealthModule } from './modules/health/index.js';
 import { IngestionModule } from './modules/ingestion/index.js';
 import { AuthGuard, IdentityModule } from './modules/identity/index.js';
+import { RecommendationsModule } from './modules/recommendations/index.js';
 import { TenancyModule, TenantAccessGuard } from './modules/tenancy/index.js';
 
 @Module({})
@@ -55,6 +56,7 @@ export class AppModule {
         ConnectionsModule,
         IngestionModule,
         CostsModule,
+        RecommendationsModule,
       ],
       // Guards run in this order on every request (deny by default):
       // authenticate → per-user/IP limit → tenant membership + permission → per-tenant limit.

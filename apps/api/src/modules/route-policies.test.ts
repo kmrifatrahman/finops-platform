@@ -9,6 +9,7 @@ import { CostsController } from './costs/costs.controller.js';
 import { HealthController } from './health/health.controller.js';
 import { IngestionController } from './ingestion/ingestion.controller.js';
 import { MeController } from './identity/me.controller.js';
+import { RecommendationsController } from './recommendations/recommendations.controller.js';
 import { TenantsController } from './tenancy/tenants.controller.js';
 
 // Add every controller here. The test fails if a route is missing a policy or an audit marker.
@@ -20,6 +21,7 @@ const CONTROLLERS: Type[] = [
   ConnectionsController,
   IngestionController,
   CostsController,
+  RecommendationsController,
 ];
 
 const routes = CONTROLLERS.flatMap((controller) =>

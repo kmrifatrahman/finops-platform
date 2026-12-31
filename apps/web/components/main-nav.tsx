@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 const NAV = [
   { label: 'Dashboard', icon: LayoutDashboard, href: '/' },
   { label: 'Cost explorer', icon: ChartLine },
-  { label: 'Recommendations', icon: Lightbulb },
+  { label: 'Recommendations', icon: Lightbulb, href: '/recommendations' },
   { label: 'Cloud connections', icon: Cloud, href: '/connections' },
   { label: 'Budgets & alerts', icon: Bell },
   { label: 'Settings', icon: Settings },

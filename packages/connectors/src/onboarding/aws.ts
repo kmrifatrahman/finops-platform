@@ -5,7 +5,10 @@ import {
 } from '@finops/contracts';
 import { DEV_WARNING, PLACEHOLDER, type PlatformIdentity } from './platform.js';
 
-/** Everything the CloudOpt role may do: read the cost export and read billing/organisation metadata. */
+/**
+ * Everything the CloudOpt role may do: read the cost export, billing/organisation metadata, and
+ * resource settings and usage figures. Never the contents of files, databases, logs or secrets.
+ */
 export const AWS_ROLE_READ_ACTIONS = {
   exportObjects: ['s3:GetObject'],
   exportBucket: ['s3:ListBucket', 's3:GetBucketLocation'],
@@ -18,6 +21,48 @@ export const AWS_ROLE_READ_ACTIONS = {
     'cur:DescribeReportDefinitions',
     'organizations:Describe*',
     'organizations:List*',
+  ],
+  /** One entry per operation the scan sends (scan/), so nothing is granted that is not used. */
+  scan: [
+    'budgets:ViewBudget',
+    'cloudtrail:DescribeTrails',
+    'cloudtrail:GetTrailStatus',
+    'cloudwatch:DescribeAlarms',
+    'cloudwatch:GetMetricData',
+    'cost-optimization-hub:ListRecommendations',
+    'ec2:DescribeAddresses',
+    'ec2:DescribeImages',
+    'ec2:DescribeInstances',
+    'ec2:DescribeLaunchTemplateVersions',
+    'ec2:DescribeNatGateways',
+    'ec2:DescribeNetworkInterfaces',
+    'ec2:DescribeRegions',
+    'ec2:DescribeReservedInstances',
+    'ec2:DescribeSecurityGroups',
+    'ec2:DescribeSnapshots',
+    'ec2:DescribeVolumes',
+    'ec2:GetEbsEncryptionByDefault',
+    'elasticloadbalancing:DescribeLoadBalancers',
+    'elasticloadbalancing:DescribeTargetGroups',
+    'elasticloadbalancing:DescribeTargetHealth',
+    'guardduty:GetDetector',
+    'guardduty:ListDetectors',
+    'iam:GetAccessKeyLastUsed',
+    'iam:GetAccountSummary',
+    'iam:GetLoginProfile',
+    'iam:ListAccessKeys',
+    'iam:ListMFADevices',
+    'iam:ListUsers',
+    'lambda:ListFunctions',
+    'logs:DescribeLogGroups',
+    'rds:DescribeDBInstances',
+    's3:GetAccountPublicAccessBlock',
+    's3:GetBucketAcl',
+    's3:GetBucketPolicyStatus',
+    's3:GetBucketPublicAccessBlock',
+    's3:GetLifecycleConfiguration',
+    's3:ListAllMyBuckets',
+    'ssm:DescribeInstanceInformation',
   ],
 } as const;
 
@@ -102,7 +147,7 @@ export function awsCloudFormation(
         Type: 'AWS::IAM::Role',
         Properties: {
           RoleName: c.roleName,
-          Description: 'Read-only access for CloudOpt cost analysis',
+          Description: 'Read-only access for CloudOpt cost analysis and account scans',
           MaxSessionDuration: 3600,
           AssumeRolePolicyDocument: {
             Version: '2012-10-17',
@@ -140,6 +185,15 @@ export function awsCloudFormation(
                 Version: '2012-10-17',
                 Statement: [
                   { Effect: 'Allow', Action: [...AWS_ROLE_READ_ACTIONS.billing], Resource: '*' },
+                ],
+              },
+            },
+            {
+              PolicyName: 'CloudOptReadResourceSettings',
+              PolicyDocument: {
+                Version: '2012-10-17',
+                Statement: [
+                  { Effect: 'Allow', Action: [...AWS_ROLE_READ_ACTIONS.scan], Resource: '*' },
                 ],
               },
             },

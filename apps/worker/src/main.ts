@@ -6,6 +6,7 @@ import { HEARTBEAT_JOB, processHeartbeat, scheduleHeartbeat, SYSTEM_QUEUE } from
 import { errorMessage } from './error-message.js';
 import { startIngestion } from './ingestion/runtime.js';
 import { shutdownTelemetry } from './otel.js';
+import { startScanning } from './scanning/runtime.js';
 
 const env = loadEnv(workerEnvSchema);
 const logger = pino({ level: env.LOG_LEVEL, base: { service: 'finops-worker' } });
@@ -54,11 +55,12 @@ worker.on(
 );
 
 const stopIngestion = await startIngestion(env, connection, logger);
+const stopScanning = await startScanning(env, connection, logger);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
     logger.info({ signal }, 'shutting down');
-    void Promise.allSettled([worker.close(), queue.close(), stopIngestion()])
+    void Promise.allSettled([worker.close(), queue.close(), stopIngestion(), stopScanning()])
       .then(() => {
         connection.disconnect();
         return shutdownTelemetry();

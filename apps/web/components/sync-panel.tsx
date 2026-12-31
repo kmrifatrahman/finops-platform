@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useActionState, useEffect } from 'react';
 import { type SyncState, syncConnection } from '@/app/(app)/connections/actions';
 import { Badge } from '@/components/ui/badge';
+import { formatUtc } from '@/lib/time';
 import { Button } from '@/components/ui/button';
 
 const STATUS: Record<
@@ -21,7 +22,6 @@ const STATUS: Record<
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** Same text on server and client (no locale or time-zone differences during hydration). */
-export const formatUtc = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 export const formatMonth = (period: string) =>
   `${MONTHS[Number(period.slice(5, 7)) - 1] ?? '?'} ${period.slice(0, 4)}`;
 

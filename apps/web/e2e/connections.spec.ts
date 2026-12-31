@@ -33,7 +33,7 @@ test('an owner adds an AWS connection and gets read-only setup steps', async ({ 
   test.setTimeout(90_000);
   const name = `AWS e2e ${Date.now()}`;
   await signInAsAlice(page);
-  await page.getByRole('link', { name: 'Cloud connections' }).click();
+  await page.getByRole('link', { name: 'Cloud connections', exact: true }).click();
   await page.getByRole('link', { name: 'Add connection' }).click();
 
   await page.getByLabel('Connection name').fill(name);
@@ -56,7 +56,7 @@ test('an owner adds an AWS connection and gets read-only setup steps', async ({ 
   const file = await download;
   expect(file.suggestedFilename()).toBe('cloudopt-aws.json');
 
-  await page.getByRole('link', { name: 'Cloud connections' }).click();
+  await page.getByRole('link', { name: 'Cloud connections', exact: true }).click();
   await expect(page.getByTestId('connections')).toContainText(name);
 
   // As a Viewer in Globex, alice can look but not add.
@@ -121,4 +121,47 @@ test('an owner syncs a connection and sees the loaded billing data', async ({ pa
     await page.goto('/');
     await expect(page.getByText('No cost data yet')).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
+});
+
+test('an owner scans an AWS account and works through a recommendation', async ({ page }) => {
+  test.setTimeout(150_000);
+  const name = `AWS scan e2e ${Date.now()}`;
+  await signInAsAlice(page);
+  await page.goto('/connections/new');
+  await page.getByLabel('Connection name').fill(name);
+  await page.getByLabel('AWS account ID').fill('123456789012');
+  await page.getByLabel('S3 bucket for the cost export').fill('acme-cost-exports');
+  await page.getByRole('button', { name: 'Save and show setup steps' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+  const connectionUrl = page.url();
+
+  // The worker scans an invented sample account (INGESTION_SOURCE=sample).
+  await page.getByRole('link', { name: 'Recommendations' }).click();
+  await page.getByRole('button', { name: 'Scan now' }).click();
+  const scan = page.getByTestId('scans').getByRole('listitem').filter({ hasText: name });
+  await expect(scan).toContainText('checks', { timeout: 60_000 });
+  await expect(scan).toContainText('Sample data (development)');
+  await expect(page.getByTestId('possible-saving')).toContainText('$');
+
+  await page.getByTestId('pillar-security').click();
+  const table = page.getByTestId('recommendations');
+  await expect(table).toContainText('Close SSH (22) to the internet in office-access');
+  await expect(table).not.toContainText('Stop legacy-reports');
+  await page.getByRole('link', { name: 'Show all pillars' }).click();
+  await table
+    .getByRole('link', { name: /^Stop legacy-reports/ })
+    .first()
+    .click();
+
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Stop legacy-reports');
+  await expect(page.getByTestId('resources')).toContainText('Average CPU 1.2%');
+  await expect(page.getByText('aws ec2 stop-instances')).toBeVisible();
+  await page.getByLabel('Note (optional)').fill('needed for the yearly report');
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.getByText('Dismissed', { exact: true })).toBeVisible();
+  await expect(page.getByText('needed for the yearly report')).toBeVisible();
+
+  await page.goto(connectionUrl);
+  await page.getByRole('button', { name: 'Delete connection' }).click();
+  await expect(page).toHaveURL(/\/connections$/);
 });

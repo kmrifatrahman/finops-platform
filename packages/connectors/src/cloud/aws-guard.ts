@@ -1,9 +1,50 @@
-/** Every AWS operation CloudOpt may send. All of them only read (AssumeRole issues a short token). */
+/**
+ * Every AWS operation CloudOpt may send. All of them only read (AssumeRole issues a short token).
+ * GetObject is used for billing exports alone; scans read settings and figures, never contents.
+ */
 export const AWS_READ_OPERATIONS: ReadonlySet<string> = new Set([
   'AssumeRoleCommand',
+  'DescribeAddressesCommand',
+  'DescribeAlarmsCommand',
+  'DescribeBudgetsCommand',
+  'DescribeDBInstancesCommand',
+  'DescribeImagesCommand',
+  'DescribeInstanceInformationCommand',
+  'DescribeInstancesCommand',
+  'DescribeLaunchTemplateVersionsCommand',
+  'DescribeLoadBalancersCommand',
+  'DescribeLogGroupsCommand',
+  'DescribeNatGatewaysCommand',
+  'DescribeNetworkInterfacesCommand',
+  'DescribeRegionsCommand',
+  'DescribeReservedInstancesCommand',
+  'DescribeSecurityGroupsCommand',
+  'DescribeSnapshotsCommand',
+  'DescribeTargetGroupsCommand',
+  'DescribeTargetHealthCommand',
+  'DescribeTrailsCommand',
+  'DescribeVolumesCommand',
+  'GetAccessKeyLastUsedCommand',
+  'GetAccountSummaryCommand',
+  'GetBucketAclCommand',
+  'GetBucketLifecycleConfigurationCommand',
+  'GetBucketPolicyStatusCommand',
   'GetCallerIdentityCommand',
+  'GetDetectorCommand',
+  'GetEbsEncryptionByDefaultCommand',
+  'GetLoginProfileCommand',
+  'GetMetricDataCommand',
   'GetObjectCommand',
+  'GetPublicAccessBlockCommand',
+  'GetTrailStatusCommand',
+  'ListAccessKeysCommand',
+  'ListBucketsCommand',
+  'ListDetectorsCommand',
+  'ListFunctionsCommand',
+  'ListMFADevicesCommand',
   'ListObjectsV2Command',
+  'ListRecommendationsCommand',
+  'ListUsersCommand',
 ]);
 
 type Handler = (args: unknown) => Promise<unknown>;

@@ -71,9 +71,9 @@ export function awsLoginAccess(
 }
 
 export function awsLoginError(error: unknown): unknown {
-  if (!/Credentials|Token|Expired|Unauthorized/i.test(errorName(error))) return error;
+  if (!/Credentials|Token|Expired|Unauthorized/i.test(awsErrorName(error))) return error;
   return new BillingSourceError(
-    'The AWS login on this computer is missing or has expired. Sign in again with "aws login", then sync again.',
+    'The AWS login on this computer is missing or has expired. Sign in again with "aws login", then try again.',
     { cause: error },
   );
 }
@@ -88,7 +88,7 @@ export function checkLoginAccount(account: string | undefined, config: AwsConnec
 const manifestSchema = z.object({ dataFiles: z.array(z.string()).max(10_000) });
 const MAX_KEYS_SCANNED = 100_000;
 
-function errorName(error: unknown): string {
+export function awsErrorName(error: unknown): string {
   if (!(error instanceof Error)) return '';
   const code = (error as { Code?: unknown }).Code;
   return typeof code === 'string' ? code : error.name;
@@ -101,7 +101,7 @@ export function awsSourceError(
   config: AwsConnectionConfig,
 ): unknown {
   if (error instanceof BillingSourceError) return error;
-  const name = errorName(error);
+  const name = awsErrorName(error);
   const role = awsRoleArn(config);
   const bucket = `s3://${config.exportBucket}`;
   if (step === 'assume-role' && /AccessDenied|InvalidClientTokenId|ExpiredToken/.test(name)) {

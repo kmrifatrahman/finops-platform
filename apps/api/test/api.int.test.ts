@@ -9,23 +9,27 @@ import {
   ingestionRunListSchema,
   ingestionRunSchema,
   onboardingSchema,
+  recommendationDetailSchema,
+  recommendationListSchema,
   type SyncConnectionJob,
   currentTenantSchema,
   meSchema,
   membersSchema,
   tenantSchema,
 } from '@finops/contracts';
-import { DEV_TENANTS, DEV_USERS } from '@finops/db';
+import { createDb, DEV_TENANTS, DEV_USERS, recommendations, scanRuns } from '@finops/db';
 import { startTestDatabase, TEST_ISSUER, type TestDatabase } from '@finops/db/testing';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorageService } from '@nestjs/throttler';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/configure-app.js';
 import { ACCESS_TOKEN_VERIFIER, CLICKHOUSE, RATE_LIMIT_STORAGE } from '../src/infra/tokens.js';
 import { SyncQueue } from '../src/modules/ingestion/sync-queue.js';
+import { ScanQueue } from '../src/modules/recommendations/scan-queue.js';
 
 type PrivateKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 
@@ -46,6 +50,8 @@ const syncQueue = {
     return Promise.resolve();
   }),
 };
+
+const scanQueue = { enqueue: vi.fn().mockResolvedValue(undefined) };
 
 /** Stands in for ClickHouse: answers with fixed rows and records what was asked. */
 const clickhouse = {
@@ -134,6 +140,8 @@ beforeAll(async () => {
     .useValue(clickhouse)
     .overrideProvider(SyncQueue)
     .useValue(syncQueue)
+    .overrideProvider(ScanQueue)
+    .useValue(scanQueue)
     .compile();
   app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), {
     logger: false,
@@ -539,5 +547,102 @@ describe('connection syncs', () => {
       (await call('GET', '/audit-log', { user: DEV_USERS.alice, tenant: ACME })).json(),
     );
     expect(page.events.map((e) => e.action)).toContain('connection.sync');
+  });
+});
+
+describe('recommendations', () => {
+  const alice = { user: DEV_USERS.alice, tenant: ACME as string }; // Owner of Acme, Viewer of Globex
+  const list = async (as = alice) =>
+    recommendationListSchema.parse((await call('GET', '/recommendations', as)).json());
+  let worker: pg.Pool;
+  let connectionId: string;
+  let id: string;
+
+  beforeAll(async () => {
+    worker = new pg.Pool({ connectionString: database.workerUrl, max: 1 });
+    const created = await call('POST', '/connections', {
+      ...alice,
+      body: {
+        provider: 'aws',
+        name: 'to scan',
+        config: { accountId: '123456789012', exportBucket: 'acme-cost-exports' },
+      },
+    });
+    connectionId = connectionSchema.parse(created.json()).id;
+  });
+  afterAll(async () => {
+    await worker.end();
+  });
+
+  it('an Owner queues one scan per AWS connection; a Viewer may not', async () => {
+    const denied = await call('POST', '/recommendations/scan', { ...alice, tenant: GLOBEX });
+    expect(denied.statusCode).toBe(403);
+    const res = await call('POST', '/recommendations/scan', alice);
+    expect(res.statusCode).toBe(202);
+    const { scans, scannableConnections } = await list();
+    expect(res.json()).toEqual({ queued: scannableConnections });
+    expect(scanQueue.enqueue).toHaveBeenCalledTimes(scannableConnections);
+    expect(scans.find((s) => s.connectionId === connectionId)).toMatchObject({
+      connectionName: 'to scan',
+      status: 'queued',
+      trigger: 'manual',
+    });
+    expect((await call('POST', '/recommendations/scan', alice)).statusCode).toBe(409);
+  });
+
+  it('lists what a scan stored, most urgent first, and adds up the savings once', async () => {
+    const db = createDb(worker);
+    await db.update(scanRuns).set({ status: 'succeeded', source: 'cloud', finishedAt: new Date() });
+    const row = (key: string, severity: 'critical' | 'low', saving: number | null) => ({
+      tenantId: ACME,
+      connectionId,
+      key,
+      ruleId: key,
+      pillar: 'cost' as const,
+      severity,
+      effort: 'low' as const,
+      risk: 'low' as const,
+      confidence: 'high' as const,
+      title: key,
+      why: 'why',
+      check: 'check',
+      steps: ['step'],
+      monthlySaving: saving === null ? null : saving.toFixed(2),
+      currency: saving === null ? null : 'USD',
+      resourceCount: 1,
+      resources: [{ id: 'i-1', name: null, region: 'us-east-1', note: 'n', saving }],
+    });
+    await db
+      .insert(recommendations)
+      .values([row('smaller', 'low', 10), row('stop', 'low', 25), row('root', 'critical', null)]);
+    const data = await list();
+    expect(data.recommendations.map((r) => r.title)).toEqual(['root', 'stop', 'smaller']);
+    expect(data.savings).toEqual([{ currency: 'USD', monthly: '25.00' }]);
+    id = data.recommendations[1]?.id ?? '';
+    // Nothing of this is visible in another tenant.
+    expect((await list({ ...alice, tenant: GLOBEX })).recommendations).toEqual([]);
+    const other = { user: DEV_USERS.bob, tenant: GLOBEX };
+    expect((await call('GET', `/recommendations/${id}`, other)).statusCode).toBe(404);
+    const change = { ...other, body: { status: 'dismissed' } };
+    expect((await call('POST', `/recommendations/${id}/status`, change)).statusCode).toBe(404);
+  });
+
+  it('records decisions, with who and when, and leaves "fixed" to scans', async () => {
+    const set = (body: unknown) =>
+      call('POST', `/recommendations/${id}/status`, { ...alice, body });
+    expect((await set({ status: 'resolved' })).statusCode).toBe(400);
+    expect((await set({ status: 'snoozed' })).statusCode).toBe(400); // for how long?
+    const snoozed = recommendationDetailSchema.parse(
+      (await set({ status: 'snoozed', snoozeDays: 30, note: 'after the release' })).json(),
+    );
+    expect(snoozed).toMatchObject({ status: 'snoozed', statusNote: 'after the release' });
+    expect(Date.parse(snoozed.snoozedUntil ?? '')).toBeGreaterThan(Date.now() + 29 * 86_400_000);
+    expect((await list()).savings).toEqual([{ currency: 'USD', monthly: '10.00' }]);
+    expect((await set({ status: 'open' })).json()).toMatchObject({ snoozedUntil: null });
+
+    const { events } = auditLogPageSchema.parse((await call('GET', '/audit-log', alice)).json());
+    expect(events.map((e) => e.action)).toEqual(
+      expect.arrayContaining(['recommendation.status', 'recommendations.scan']),
+    );
   });
 });

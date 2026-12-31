@@ -12,7 +12,9 @@ import {
   DEV_TENANTS,
   DEV_USERS,
   memberships,
+  recommendations,
   resolveOidcUser,
+  scanRuns,
   tenants,
   users,
   withContext,
@@ -403,6 +405,74 @@ describe('ingestion runs and the worker role', () => {
         pgError('42501', /permission denied/),
       );
     }
+  });
+
+  it('scans and recommendations: people decide, scans write, tenants stay apart', async () => {
+    const as = { userId: bob, tenantId: GLOBEX }; // Admin of Globex; alice only views it
+    const viewer = { userId: alice, tenantId: GLOBEX };
+    const scan = { tenantId: GLOBEX, connectionId: globexConn, trigger: 'manual' as const };
+    await expect(
+      withContext(db, viewer, (tx) => tx.insert(scanRuns).values({ ...scan, requestedBy: alice })),
+    ).rejects.toMatchObject(pgError('42501', /row-level security/));
+    await expect(
+      withContext(db, as, (tx) =>
+        tx.insert(scanRuns).values({ ...scan, connectionId: acmeConn, requestedBy: bob }),
+      ),
+    ).rejects.toMatchObject(pgError('42501', /row-level security/));
+    await withContext(db, as, (tx) => tx.insert(scanRuns).values({ ...scan, requestedBy: bob }));
+
+    const content = {
+      tenantId: GLOBEX,
+      connectionId: globexConn,
+      key: 'ebs-gp2',
+      ruleId: 'ebs-gp2',
+      pillar: 'performance' as const,
+      severity: 'medium' as const,
+      effort: 'low' as const,
+      risk: 'low' as const,
+      confidence: 'high' as const,
+      title: 't',
+      why: 'w',
+      check: 'c',
+      steps: ['s'],
+      resourceCount: 0,
+      resources: [],
+    };
+    await expect(
+      withContext(db, as, (tx) => tx.insert(recommendations).values(content)),
+    ).rejects.toMatchObject(pgError('42501', /permission denied/));
+    await expect(
+      worker.insert(recommendations).values({ ...content, connectionId: acmeConn }),
+    ).rejects.toMatchObject(pgError('42501', /row-level security/));
+    await worker.insert(recommendations).values(content);
+
+    const seenBy = (ctx: { userId: string; tenantId: string }) =>
+      withContext(db, ctx, (tx) => tx.select({ id: recommendations.id }).from(recommendations));
+    expect(await seenBy(viewer)).toHaveLength(1);
+    expect(await seenBy({ userId: alice, tenantId: ACME })).toHaveLength(0);
+    expect(await seenBy({ userId: bob, tenantId: ACME })).toHaveLength(0);
+
+    const decide = (
+      ctx: { userId: string; tenantId: string },
+      by: string,
+      status: 'dismissed' | 'resolved',
+    ) =>
+      // prettier-ignore
+      withContext(db, ctx, (tx) =>
+        tx
+          .update(recommendations)
+          .set({ status, statusChangedBy: by })
+          .returning({ id: recommendations.id }),
+      );
+    expect(await decide(viewer, alice, 'dismissed')).toEqual([]); // viewers change nothing
+    expect(await decide({ userId: alice, tenantId: ACME }, alice, 'dismissed')).toEqual([]);
+    expect(await decide(as, bob, 'dismissed')).toHaveLength(1);
+    for (const attempt of [decide(as, alice, 'dismissed'), decide(as, bob, 'resolved')]) {
+      await expect(attempt).rejects.toMatchObject(pgError('42501', /row-level security/));
+    }
+    await expect(
+      withContext(db, as, (tx) => tx.update(recommendations).set({ title: 'x' })),
+    ).rejects.toMatchObject(pgError('42501', /permission denied/));
   });
 
   it('records a deleted connection for purging; only the worker sees it, and only marks it done', async () => {

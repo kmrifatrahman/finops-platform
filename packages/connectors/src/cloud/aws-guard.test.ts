@@ -52,6 +52,6 @@ describe('readOnlyClient', () => {
   });
 
   it('allows nothing but reads and sign-in', () => {
-    for (const name of AWS_READ_OPERATIONS) expect(name).toMatch(/^(Get|List|AssumeRole)/);
+    for (const name of AWS_READ_OPERATIONS) expect(name).toMatch(/^(Get|List|Describe|AssumeRole)/);
   });
 });

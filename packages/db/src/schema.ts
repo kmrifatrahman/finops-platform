@@ -5,6 +5,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgTable,
   primaryKey,
@@ -199,5 +200,124 @@ export const connectionPurges = pgTable(
     index('connection_purges_pending_idx')
       .on(t.deletedAt)
       .where(sql`purged_at is null`),
+  ],
+);
+
+/**
+ * One read-only scan of a connected cloud account (ADR-023). Same life cycle as ingestion_runs:
+ * the API requests, the worker records progress, at most one active run per connection.
+ */
+export const scanRuns = pgTable(
+  'scan_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => cloudConnections.id, { onDelete: 'cascade' }),
+    trigger: ingestionTrigger('trigger').notNull(),
+    source: ingestionSource('source'),
+    status: ingestionStatus('status').notNull().default('queued'),
+    resourcesScanned: integer('resources_scanned').notNull().default(0),
+    regionsScanned: integer('regions_scanned').notNull().default(0),
+    checksRun: integer('checks_run').notNull().default(0),
+    /** What could not be read, in plain words (ScanGap[] in @finops/contracts). */
+    gaps: jsonb('gaps')
+      .$type<{ area: string; regions: string[]; reason: string }[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    error: text('error'),
+    requestedBy: uuid('requested_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('scan_runs_connection_idx').on(t.connectionId, t.createdAt),
+    uniqueIndex('scan_runs_one_active_uq')
+      .on(t.connectionId)
+      .where(sql`status in ('queued', 'running')`),
+  ],
+);
+
+export const wellArchitectedPillar = pgEnum('well_architected_pillar', [
+  'cost',
+  'security',
+  'reliability',
+  'performance',
+  'operations',
+  'sustainability',
+]);
+export const recommendationSeverity = pgEnum('recommendation_severity', [
+  'critical',
+  'high',
+  'medium',
+  'low',
+]);
+export const recommendationLevel = pgEnum('recommendation_level', ['low', 'medium', 'high']);
+export const recommendationStatus = pgEnum('recommendation_status', [
+  'open',
+  'accepted',
+  'snoozed',
+  'dismissed',
+  'implemented',
+  'resolved',
+]);
+
+/**
+ * What the latest scan found, one row per connection and finding key. The worker writes the
+ * content; people only change the status columns (column-level grants).
+ */
+export const recommendations = pgTable(
+  'recommendations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => cloudConnections.id, { onDelete: 'cascade' }),
+    /** Stable across scans: rule, or rule and resource. */
+    key: text('key').notNull(),
+    ruleId: text('rule_id').notNull(),
+    pillar: wellArchitectedPillar('pillar').notNull(),
+    severity: recommendationSeverity('severity').notNull(),
+    effort: recommendationLevel('effort').notNull(),
+    risk: recommendationLevel('risk').notNull(),
+    confidence: recommendationLevel('confidence').notNull(),
+    title: text('title').notNull(),
+    why: text('why').notNull(),
+    check: text('check_applied').notNull(),
+    steps: jsonb('steps').$type<string[]>().notNull(),
+    command: text('command'),
+    monthlySaving: numeric('monthly_saving', { precision: 18, scale: 2 }),
+    currency: text('currency'),
+    resourceCount: integer('resource_count').notNull(),
+    resources: jsonb('resources')
+      .$type<
+        {
+          id: string;
+          name: string | null;
+          region: string | null;
+          note: string;
+          saving: number | null;
+        }[]
+      >()
+      .notNull(),
+    status: recommendationStatus('status').notNull().default('open'),
+    statusNote: text('status_note'),
+    /** Null when a scan changed the status. */
+    statusChangedBy: uuid('status_changed_by'),
+    statusChangedAt: timestamp('status_changed_at', { withTimezone: true }),
+    snoozedUntil: timestamp('snoozed_until', { withTimezone: true }),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('recommendations_connection_key_uq').on(t.connectionId, t.key),
+    index('recommendations_tenant_idx').on(t.tenantId, t.status),
   ],
 );
