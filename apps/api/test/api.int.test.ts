@@ -659,6 +659,19 @@ describe('recommendations', () => {
     const data = await list();
     expect(data.recommendations.map((r) => r.title)).toEqual(['root', 'stop', 'smaller']);
     expect(data.savings).toEqual([{ currency: 'USD', monthly: '25.00' }]);
+    // Every row says which account, region and resources it is about, also for older scans.
+    const identity = {
+      account: { name: 'to scan', id: '333333333333' },
+      regions: ['us-east-1'],
+      topResources: [{ id: 'i-1', name: null, context: null }],
+    };
+    expect(data.recommendations[1]).toMatchObject(identity);
+    const detail = await call(
+      'GET',
+      `/recommendations/${data.recommendations[1]?.id ?? ''}`,
+      alice,
+    );
+    expect(recommendationDetailSchema.parse(detail.json())).toMatchObject(identity);
     id = data.recommendations[1]?.id ?? '';
     // Nothing of this is visible in another tenant.
     expect((await list({ ...alice, tenant: GLOBEX })).recommendations).toEqual([]);

@@ -60,12 +60,24 @@ export const affectedResourceSchema = z.object({
   /** What the scan saw, e.g. "Average CPU 2%, highest 9%, over 14 days". */
   note: z.string(),
   saving: z.number().nullable(),
+  // Missing in results stored by scans before 2027; the next scan fills them in.
+  /** Plain-language kind, e.g. "Server (EC2)". */
+  type: z.string().nullable().default(null),
+  arn: z.string().nullable().default(null),
+  /** What it belongs to, e.g. "Attached to web-1". */
+  context: z.string().nullable().default(null),
 });
 export type AffectedResource = z.infer<typeof affectedResourceSchema>;
 
 export const recommendationSchema = z.object({
   id: z.uuid(),
   connectionId: z.uuid(),
+  /** The cloud account: the name people gave the connection, and the provider's own number. */
+  account: z.object({ name: z.string(), id: z.string().nullable() }),
+  /** Empty for account-wide findings. */
+  regions: z.array(z.string()),
+  /** The first few affected resources, so a list can name them. */
+  topResources: z.array(affectedResourceSchema.pick({ id: true, name: true, context: true })),
   ruleId: z.string(),
   pillar: pillarSchema,
   title: z.string(),
@@ -130,7 +142,9 @@ export const recommendationListSchema = z.object({
   /** Open and accepted savings per currency; a resource counts once, with its largest saving. */
   savings: z.array(z.object({ currency: z.string(), monthly: money })),
   /** The newest scan of each AWS connection that has one. */
-  scans: z.array(scanRunSchema.extend({ connectionName: z.string() })),
+  scans: z.array(
+    scanRunSchema.extend({ connectionName: z.string(), accountId: z.string().nullable() }),
+  ),
   /** AWS connections that can be scanned. */
   scannableConnections: z.number().int().nonnegative(),
 });

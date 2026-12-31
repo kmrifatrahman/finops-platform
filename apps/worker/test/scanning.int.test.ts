@@ -54,7 +54,16 @@ const finding = (key: string, resources = ['r-1']): Finding => ({
   monthlySaving: 1.5,
   currency: 'USD',
   resourceCount: resources.length,
-  resources: resources.map((id) => ({ id, name: null, region: null, note: 'n', saving: 1.5 })),
+  resources: resources.map((id) => ({
+    id,
+    name: null,
+    region: null,
+    note: 'n',
+    saving: 1.5,
+    type: null,
+    arn: null,
+    context: null,
+  })),
 });
 const summary = { resourcesScanned: 5, regionsScanned: 1, checksRun: 43, gaps: [] };
 

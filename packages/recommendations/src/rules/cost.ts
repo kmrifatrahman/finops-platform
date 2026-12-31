@@ -169,7 +169,7 @@ export const costRules: Rule[] = [
           )
           .map((s) => ({
             id: s.id,
-            name: null,
+            name: s.name,
             note: `${count(daysSince(s.startedAt, ctx.now), 'day')} old, from a ${String(s.sizeGb)} GB disk`,
             saving: ctx.cost(s.id)?.total ?? null,
           }));
@@ -625,7 +625,7 @@ export const costRules: Rule[] = [
         id: s.resourceId,
         name: null,
         region: s.region,
-        title: `${ACTIONS[s.action] ?? 'Change'} ${RESOURCE_NAMES[s.resourceType] ?? s.resourceType} ${s.resourceId}`,
+        title: `${ACTIONS[s.action] ?? 'Change'} ${RESOURCE_NAMES[s.resourceType] ?? s.resourceType} ${ctx.identify(s.resourceId, s.region)?.name ?? s.resourceId}`,
         note: `Now: ${s.current}. Suggested: ${s.recommended}`,
         saving: s.monthlySaving,
         currency: s.currency,

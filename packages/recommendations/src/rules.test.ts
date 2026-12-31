@@ -55,7 +55,16 @@ const healthy = (over: Partial<RegionInventory> = {}): RegionInventory => ({
   instances: [instance()],
   usage: { 'i-1': usage() },
   volumes: [volume],
-  snapshots: [{ id: 'snap-1', volumeId: 'vol-1', startedAt: ago(1), sizeGb: 100 }],
+  snapshots: [
+    {
+      id: 'snap-1',
+      name: null,
+      description: null,
+      volumeId: 'vol-1',
+      startedAt: ago(1),
+      sizeGb: 100,
+    },
+  ],
   alarmedInstances: ['i-1'],
   managedInstances: ['i-1'],
   ...over,
@@ -102,7 +111,7 @@ const bucket = { name: 'files', region: 'us-east-1', public: false, hasLifecycle
 const PROBLEMS: Record<string, AwsInventory> = {
   'ebs-unattached': inventory(healthy({ volumes: [volume, { ...volume, id: 'vol-2', attached: false }] })), // prettier-ignore
   'ec2-stopped': inventory(healthy({ instances: [instance({ state: 'stopped', stoppedAt: ago(40) })] })), // prettier-ignore
-  'snapshot-orphaned': inventory(healthy({ snapshots: [{ id: 'snap-2', volumeId: 'vol-gone', startedAt: ago(40), sizeGb: 8 }] })), // prettier-ignore
+  'snapshot-orphaned': inventory(healthy({ snapshots: [{ id: 'snap-2', name: null, description: null, volumeId: 'vol-gone', startedAt: ago(40), sizeGb: 8 }] })), // prettier-ignore
   'image-unused': inventory(healthy({ images: [image] })),
   'address-idle': inventory(healthy({ addresses: [{ id: 'eipalloc-1', ip: '1.2.3.4', associated: false }] })), // prettier-ignore
   'load-balancer-empty': inventory(healthy({ loadBalancers: [{ arn: 'arn:lb', name: 'lb', createdAt: ago(30), targets: 0 }] })), // prettier-ignore

@@ -116,6 +116,18 @@ export const connectionSchema = z.intersection(
 );
 export type Connection = z.infer<typeof connectionSchema>;
 
+/** The provider's own identifier of the connected account. */
+export function cloudAccountId(c: CreateConnection): string {
+  switch (c.provider) {
+    case 'aws':
+      return c.config.accountId;
+    case 'azure':
+      return c.config.subscriptionId;
+    case 'gcp':
+      return c.config.billingAccountId;
+  }
+}
+
 export const connectionListSchema = z.object({ connections: z.array(connectionSchema) });
 
 /** API message (409) when the same account would be connected, and its costs counted, twice. */

@@ -1,5 +1,5 @@
 import { can } from '@finops/auth';
-import { connectionListSchema, PROVIDER_LABELS } from '@finops/contracts';
+import { cloudAccountId, connectionListSchema, PROVIDER_LABELS } from '@finops/contracts';
 import { Cloud, Plus } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -71,6 +71,7 @@ export default async function ConnectionsPage() {
                     <Link href={`/connections/${c.id}`} className="font-medium hover:underline">
                       {c.name}
                     </Link>
+                    <span className="text-muted-foreground block text-xs">{cloudAccountId(c)}</span>
                   </td>
                   <td className="px-4 py-3">{PROVIDER_LABELS[c.provider]}</td>
                   <td className="px-4 py-3">

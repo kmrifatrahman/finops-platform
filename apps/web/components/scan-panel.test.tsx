@@ -17,6 +17,7 @@ const scan = (
   id: 'e0000000-0000-4000-8000-000000000001',
   connectionId: 'c0000000-0000-4000-8000-0000000000a1',
   connectionName: 'AWS prod',
+  accountId: '123456789012',
   trigger: 'manual',
   source: 'cloud',
   status: 'succeeded',
@@ -43,7 +44,7 @@ describe('ScanPanel', () => {
     const gaps = [{ area: 'IAM users', regions: [], reason: 'No permission.' }];
     render(<ScanPanel scans={[scan({ gaps })]} canScan />);
     expect(screen.getByTestId('scans')).toHaveTextContent(
-      'AWS prod: scanned 2026-12-31 10:01 UTC, 1,234 resources in 17 regions, 43 checks',
+      'AWS prod (123456789012): scanned 2026-12-31 10:01 UTC, 1,234 resources in 17 regions, 43 checks',
     );
     expect(screen.getByText(/some things could not be checked/)).toBeInTheDocument();
     expect(screen.getByText(/No permission\./)).toBeInTheDocument();

@@ -1,9 +1,10 @@
 import { type AffectedResource, type Level, type Pillar, type Severity } from '@finops/contracts';
 import { type BilledCosts, type ResourceCost } from './costs.js';
+import { identities, type Identify } from './identity.js';
 import { type Area, type AwsInventory, type RegionInventory } from './inventory.js';
 
 /** One resource that fails a check. */
-export interface Hit extends AffectedResource {
+export interface Hit extends Omit<AffectedResource, 'type' | 'arn' | 'context'> {
   /** Overrides the rule's own severity for this resource. */
   severity?: Severity;
   /** Overrides the rule's title, for rules reported per resource. */
@@ -18,6 +19,7 @@ export interface RuleContext {
   account: AwsInventory['account'];
   costs: BilledCosts | null;
   cost(resourceId: string): ResourceCost | null;
+  identify: Identify;
 }
 
 export interface Rule {
@@ -87,6 +89,7 @@ export function evaluate(
   const findings: Finding[] = [];
   const incompleteRules: string[] = [];
   let checksRun = 0;
+  const identify = identities(inventory);
 
   for (const rule of rules) {
     const gaps = inventory.gaps.filter((g) => rule.needs.includes(g.area));
@@ -106,6 +109,7 @@ export function evaluate(
         account: inventory.account,
         costs,
         cost: (id) => costs?.byResource.get(id) ?? null,
+        identify,
       })
       .map((h) => ({ ...h, saving: h.saving === null ? null : cents(Math.max(0, h.saving)) }))
       .sort((a, b) => (b.saving ?? 0) - (a.saving ?? 0) || a.id.localeCompare(b.id));
@@ -134,13 +138,19 @@ export function evaluate(
         monthlySaving: saving,
         currency: saving === null ? null : (first.currency ?? costs?.currency ?? null),
         resourceCount: group.length,
-        resources: group.slice(0, MAX_RESOURCES).map(({ id, name, region, note, saving: s }) => ({
-          id,
-          name,
-          region,
-          note,
-          saving: s,
-        })),
+        resources: group.slice(0, MAX_RESOURCES).map(({ id, name, region, note, saving: s }) => {
+          const known = identify(id, region);
+          return {
+            id,
+            name: name ?? known?.name ?? null,
+            region,
+            note,
+            saving: s,
+            type: known?.type ?? null,
+            arn: known?.arn ?? null,
+            context: known?.context ?? null,
+          };
+        }),
       });
     }
   }

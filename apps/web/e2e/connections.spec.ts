@@ -160,6 +160,8 @@ test('an owner scans an AWS account and works through a recommendation', async (
   const table = page.getByTestId('recommendations');
   await expect(table).toContainText('Close SSH (22) to the internet in office-access');
   await expect(table).not.toContainText('Stop legacy-reports');
+  await expect(table).toContainText('210987654321');
+  await expect(table).toContainText(name);
   await page.getByRole('link', { name: 'Show all pillars' }).click();
   await table
     .getByRole('link', { name: /^Stop legacy-reports/ })
@@ -168,6 +170,8 @@ test('an owner scans an AWS account and works through a recommendation', async (
 
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Stop legacy-reports');
   await expect(page.getByTestId('resources')).toContainText('Average CPU 1.2%');
+  await expect(page.getByTestId('resources')).toContainText('Server (EC2)');
+  await expect(page.getByTestId('resources')).toContainText(':210987654321:instance/i-');
   await expect(page.getByText('aws ec2 stop-instances')).toBeVisible();
   await page.getByLabel('Note (optional)').fill('needed for the yearly report');
   await page.getByRole('button', { name: 'Dismiss' }).click();

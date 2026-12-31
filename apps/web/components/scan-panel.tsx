@@ -40,7 +40,8 @@ export function ScanPanel({
           {scans.length === 0 && <li>Not scanned yet. Scans also run once a day.</li>}
           {scans.map((s) => (
             <li key={s.id}>
-              <span className="font-medium">{s.connectionName}</span>:{' '}
+              <span className="font-medium">{s.connectionName}</span>
+              {s.accountId && <span className="text-muted-foreground"> ({s.accountId})</span>}:{' '}
               {s.status === 'succeeded' &&
                 `scanned ${formatUtc(s.finishedAt ?? s.createdAt)}, ${number(s.resourcesScanned)} resources in ${number(s.regionsScanned)} ${s.regionsScanned === 1 ? 'region' : 'regions'}, ${number(s.checksRun)} checks`}
               {s.status === 'queued' && 'waiting to be scanned'}

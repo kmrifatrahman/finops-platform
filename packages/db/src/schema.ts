@@ -310,6 +310,10 @@ export const recommendations = pgTable(
           region: string | null;
           note: string;
           saving: number | null;
+          // Not in rows written before 2027
+          type?: string | null;
+          arn?: string | null;
+          context?: string | null;
         }[]
       >()
       .notNull(),

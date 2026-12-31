@@ -265,6 +265,8 @@ export function regionReaders(
           ? [
               {
                 id: s.SnapshotId,
+                name: nameOf(tagMap(s.Tags)),
+                description: s.Description?.trim() || null,
                 volumeId: s.VolumeId ?? null,
                 startedAt: s.StartTime.toISOString(),
                 sizeGb: s.VolumeSize ?? 0,

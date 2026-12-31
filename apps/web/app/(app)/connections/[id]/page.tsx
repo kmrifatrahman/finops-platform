@@ -1,5 +1,6 @@
 import { can } from '@finops/auth';
 import {
+  cloudAccountId,
   connectionCheckResultSchema,
   connectionSchema,
   ingestionRunListSchema,
@@ -83,7 +84,9 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
     <div className="mx-auto flex max-w-5xl flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <p className="text-muted-foreground text-sm">{PROVIDER_LABELS[connection.provider]}</p>
+          <p className="text-muted-foreground text-sm">
+            {PROVIDER_LABELS[connection.provider]} · {cloudAccountId(connection)}
+          </p>
           <h1 className="text-2xl font-semibold tracking-tight">{connection.name}</h1>
           <div className="mt-2 flex items-center gap-2">
             <ConnectionStatusBadge status={connection.status} />

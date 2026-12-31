@@ -175,6 +175,38 @@ function Page({ children }: { children: React.ReactNode }) {
   );
 }
 
+const regionText = (regions: string[]) =>
+  regions.length === 0
+    ? 'All regions'
+    : regions.length <= 2
+      ? regions.join(', ')
+      : `${String(regions.length)} regions`;
+
+/** Names the first few resources, with the ID when that is all we have or adds something. */
+function AffectedResources({ of: r }: { of: Recommendation }) {
+  const more = r.resourceCount - r.topResources.length;
+  return (
+    <ul className="flex flex-col gap-1">
+      {r.topResources.map((x) => {
+        // The account itself: its name and number are in the next column.
+        if (x.id === r.account.id) return <li key={x.id}>The whole account</li>;
+        return (
+          <li key={x.id} className="break-all">
+            {x.name ?? x.id}
+            {!x.name && x.context && (
+              <span className="text-muted-foreground block text-xs">{x.context}</span>
+            )}
+            {x.name && x.name !== x.id && r.resourceCount === 1 && (
+              <span className="text-muted-foreground block text-xs">{x.id}</span>
+            )}
+          </li>
+        );
+      })}
+      {more > 0 && <li className="text-muted-foreground text-xs">and {more} more</li>}
+    </ul>
+  );
+}
+
 function RecommendationTable({ rows }: { rows: Recommendation[] }) {
   return (
     <Card className="overflow-x-auto py-0">
@@ -183,7 +215,8 @@ function RecommendationTable({ rows }: { rows: Recommendation[] }) {
           <tr>
             <th className="px-4 py-3 font-medium">Priority</th>
             <th className="px-4 py-3 font-medium">Recommendation</th>
-            <th className="px-4 py-3 text-right font-medium">Resources</th>
+            <th className="px-4 py-3 font-medium">Resources</th>
+            <th className="px-4 py-3 font-medium">Account</th>
             <th className="px-4 py-3 font-medium">Effort</th>
             <th className="px-4 py-3 text-right font-medium">Saving a month</th>
           </tr>
@@ -206,7 +239,14 @@ function RecommendationTable({ rows }: { rows: Recommendation[] }) {
                   {r.status !== 'open' && <StatusBadge status={r.status} />}
                 </span>
               </td>
-              <td className="px-4 py-3 text-right tabular-nums">{r.resourceCount}</td>
+              <td className="max-w-xs px-4 py-3">
+                <AffectedResources of={r} />
+              </td>
+              <td className="px-4 py-3">
+                {r.account.name}
+                <span className="text-muted-foreground block text-xs">{r.account.id}</span>
+                <span className="text-muted-foreground block text-xs">{regionText(r.regions)}</span>
+              </td>
               <td className="px-4 py-3 capitalize">{r.effort}</td>
               <td className="px-4 py-3 text-right tabular-nums">
                 {r.monthlySaving && r.currency && Number(r.monthlySaving) > 0

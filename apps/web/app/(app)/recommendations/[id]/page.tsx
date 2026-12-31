@@ -62,9 +62,16 @@ export default async function RecommendationPage({ params }: { params: Promise<{
           <p>{r.why}</p>
           <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
             <Fact label="Saving a month" value={saving ?? 'None or not known'} />
-            <Fact label="Effort" value={r.effort} />
-            <Fact label="Risk of the change" value={r.risk} />
-            <Fact label="Confidence" value={r.confidence} />
+            <Fact label="Effort" value={capital(r.effort)} />
+            <Fact label="Risk of the change" value={capital(r.risk)} />
+            <Fact label="Confidence" value={capital(r.confidence)} />
+            <Fact label="Account" value={r.account.name} />
+            <Fact label="Account number" value={r.account.id ?? 'Not known'} />
+            <Fact
+              label={r.regions.length > 1 ? 'Regions' : 'Region'}
+              value={r.regions.length > 0 ? r.regions.join(', ') : 'All'}
+            />
+            <Fact label="Affected resources" value={String(r.resourceCount)} />
           </dl>
         </CardContent>
       </Card>
@@ -125,6 +132,7 @@ export default async function RecommendationPage({ params }: { params: Promise<{
             <thead className="text-muted-foreground border-b text-left text-xs">
               <tr>
                 <th className="py-2 pr-4 font-medium">Resource</th>
+                <th className="py-2 pr-4 font-medium">Type</th>
                 <th className="py-2 pr-4 font-medium">Region</th>
                 <th className="py-2 pr-4 font-medium">Finding</th>
                 {withSavings && <th className="py-2 text-right font-medium">Saving a month</th>}
@@ -134,11 +142,14 @@ export default async function RecommendationPage({ params }: { params: Promise<{
               {r.resources.map((x) => (
                 <tr key={x.id} className="align-top">
                   <td className="py-2 pr-4 break-all">
-                    {x.name ?? x.id}
-                    {x.name && x.name !== x.id && (
+                    {x.id === r.account.id ? r.account.name : (x.name ?? 'No name')}
+                    {x.context && <span className="block text-xs">{x.context}</span>}
+                    {x.id !== x.name && x.id !== x.arn && (
                       <span className="text-muted-foreground block text-xs">{x.id}</span>
                     )}
+                    {x.arn && <span className="text-muted-foreground block text-xs">{x.arn}</span>}
                   </td>
+                  <td className="py-2 pr-4">{x.type ?? '—'}</td>
                   <td className="py-2 pr-4 whitespace-nowrap">{x.region ?? 'All'}</td>
                   <td className="py-2 pr-4">{x.note}</td>
                   {withSavings && (
@@ -159,11 +170,13 @@ export default async function RecommendationPage({ params }: { params: Promise<{
   );
 }
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <dt className="text-muted-foreground text-xs">{label}</dt>
-      <dd className="font-medium first-letter:uppercase">{value}</dd>
+      <dd className="font-medium break-words">{value}</dd>
     </div>
   );
 }

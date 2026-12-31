@@ -45,6 +45,9 @@ export interface Volume {
 }
 export interface Snapshot {
   id: string;
+  name: string | null;
+  /** Often names the server it was made from. */
+  description: string | null;
   volumeId: string | null;
   startedAt: string;
   sizeGb: number;

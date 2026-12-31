@@ -1,4 +1,6 @@
 import {
+  cloudAccountId,
+  type Connection,
   MAX_RESOURCES_SHOWN,
   type Recommendation,
   type RecommendationDetail,
@@ -53,20 +55,38 @@ const SUMMARY = {
   firstSeenAt: recommendations.firstSeenAt,
   lastSeenAt: recommendations.lastSeenAt,
   snoozedUntil: recommendations.snoozedUntil,
+  topResources: sql<Row['resources']>`jsonb_path_query_array(${recommendations.resources}, '$[0 to 2]')`, // prettier-ignore
+  regions: sql<string[]>`coalesce((select jsonb_agg(distinct r->'region') from jsonb_array_elements(${recommendations.resources}) r where r->>'region' is not null), '[]')`, // prettier-ignore
 };
-type SummaryRow = Pick<Row, keyof typeof SUMMARY>;
+type SummaryRow = Pick<Row, Exclude<keyof typeof SUMMARY, 'topResources' | 'regions'>> & {
+  topResources: Row['resources'];
+  regions: string[];
+};
 
-const summaryOf = (row: SummaryRow) => ({
+const accountOf = (connection: Connection | undefined) => ({
+  name: connection?.name ?? 'AWS account',
+  id: connection ? cloudAccountId(connection) : null,
+});
+
+const summaryOf = (row: SummaryRow, connection: Connection | undefined) => ({
   ...row,
+  account: accountOf(connection),
   firstSeenAt: row.firstSeenAt.toISOString(),
   lastSeenAt: row.lastSeenAt.toISOString(),
   snoozedUntil: row.snoozedUntil?.toISOString() ?? null,
 });
-const toRecommendation = (row: SummaryRow): Recommendation =>
-  recommendationSchema.parse(summaryOf(row));
-const toDetail = (row: Row): RecommendationDetail =>
+const toRecommendation = (row: SummaryRow, connection: Connection | undefined): Recommendation =>
+  recommendationSchema.parse(summaryOf(row, connection));
+const toDetail = (row: Row, connection: Connection): RecommendationDetail =>
   recommendationDetailSchema.parse({
-    ...summaryOf(row),
+    ...summaryOf(
+      {
+        ...row,
+        topResources: row.resources.slice(0, 3),
+        regions: [...new Set(row.resources.flatMap((r) => r.region ?? []))].sort(),
+      },
+      connection,
+    ),
     why: row.why,
     check: row.check,
     steps: row.steps,
@@ -98,6 +118,9 @@ export function savingsByCurrency(
     .sort((a, b) => Number(b.monthly) - Number(a.monthly));
 }
 
+const scannable = (connections: Connection[]) =>
+  connections.filter((c) => c.provider === 'aws' && c.status !== 'disabled');
+
 /** Scan results and what people decided about them (ADR-023). Scans themselves run in the worker. */
 @Injectable()
 export class RecommendationsService {
@@ -115,13 +138,12 @@ export class RecommendationsService {
   }
 
   private async awsConnections(principal: Principal, tenant: TenantContext) {
-    const all = await this.connections.list(principal, tenant);
-    return all.filter((c) => c.provider === 'aws' && c.status !== 'disabled');
+    return scannable(await this.connections.list(principal, tenant));
   }
 
   async list(principal: Principal, tenant: TenantContext): Promise<RecommendationList> {
-    const aws = await this.awsConnections(principal, tenant);
-    const names = new Map(aws.map((c) => [c.id, c.name]));
+    const all = await this.connections.list(principal, tenant);
+    const connections = new Map(all.map((c) => [c.id, c]));
     const { rows, saving, scans } = await withContext(
       this.db,
       this.ctx(principal, tenant),
@@ -157,13 +179,13 @@ export class RecommendationsService {
       }),
     );
     return {
-      recommendations: rows.map(toRecommendation),
+      recommendations: rows.map((r) => toRecommendation(r, connections.get(r.connectionId))),
       savings: savingsByCurrency(saving),
-      scans: scans.map((s) => ({
-        ...toScan(s),
-        connectionName: names.get(s.connectionId) ?? 'AWS account',
-      })),
-      scannableConnections: aws.length,
+      scans: scans.map((s) => {
+        const { name, id } = accountOf(connections.get(s.connectionId));
+        return { ...toScan(s), connectionName: name, accountId: id };
+      }),
+      scannableConnections: scannable(all).length,
     };
   }
 
@@ -173,7 +195,7 @@ export class RecommendationsService {
     );
     // RLS hides other tenants' rows, so "not yours" and "does not exist" look the same.
     if (!row) throw new NotFoundException('Recommendation not found');
-    return toDetail(row);
+    return toDetail(row, await this.connections.get(principal, tenant, row.connectionId));
   }
 
   async setStatus(
@@ -183,7 +205,7 @@ export class RecommendationsService {
     input: UpdateRecommendation,
     req: AppRequest,
   ): Promise<RecommendationDetail> {
-    return withContext(this.db, this.ctx(principal, tenant), async (tx) => {
+    const changed = await withContext(this.db, this.ctx(principal, tenant), async (tx) => {
       const [before] = await tx
         .select({ status: recommendations.status, ruleId: recommendations.ruleId })
         .from(recommendations)
@@ -218,8 +240,9 @@ export class RecommendationsService {
         metadata: { rule: before.ruleId, from: before.status, to: input.status },
         request: req,
       });
-      return toDetail(row);
+      return row;
     });
+    return toDetail(changed, await this.connections.get(principal, tenant, changed.connectionId));
   }
 
   /** Records a queued run per AWS connection; a lost job is picked up by the worker's planner. */
