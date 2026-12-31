@@ -2,8 +2,7 @@
 # Deploy once, in an account that holds nothing else (us-east-1):
 #   aws cloudformation deploy --template-file infra/aws/cloudopt-platform.yaml \
 #     --stack-name cloudopt-platform --region us-east-1 --capabilities CAPABILITY_NAMED_IAM
-# The public address for the customer template ("Open AWS" button) is not here: a public bucket is
-# still to be decided (ADR-024).
+# The public address of the customer template is separate: public-template-bucket.yaml.
 AWSTemplateFormatVersion: '2010-09-09'
 Description: CloudOpt platform identity.
 Resources:

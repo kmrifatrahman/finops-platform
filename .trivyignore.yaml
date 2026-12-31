@@ -1,0 +1,11 @@
+# Accepted exceptions to the Trivy scan. Every entry names one rule, one file and the reason.
+misconfigurations:
+  - id: AWS-0087 # blocks public bucket policies
+    paths: ['infra/aws/public-template-bucket.yaml']
+    statement: The bucket holds only the public customer template (Rifat, 2026-12-31; ADR-024).
+  - id: AWS-0093 # restricts public buckets
+    paths: ['infra/aws/public-template-bucket.yaml']
+    statement: The bucket holds only the public customer template (Rifat, 2026-12-31; ADR-024).
+  - id: AWS-0132 # wants a customer-managed encryption key
+    paths: ['infra/aws/public-template-bucket.yaml']
+    statement: Anonymous readers cannot use a KMS key; the file is public and encrypted with AES256.

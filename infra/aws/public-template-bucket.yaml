@@ -1,0 +1,49 @@
+# Public address of the customer template, for the "Open AWS" button (ADR-024).
+# This bucket is public ON PURPOSE and may hold only cloudopt-aws.json, which has no customer data.
+# Never add anything else: .trivyignore.yaml exempts this file from the public-bucket checks.
+#   aws cloudformation deploy --template-file infra/aws/public-template-bucket.yaml \
+#     --stack-name cloudopt-public-template --region us-east-1 \
+#     --parameter-overrides BucketName=<a free bucket name>
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Public copy of the CloudOpt customer template.
+Parameters:
+  BucketName:
+    Type: String
+    Description: Free S3 bucket name, without dots.
+    AllowedPattern: '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]'
+Resources:
+  TemplateBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref BucketName
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        # Off, because the policy below makes one file public.
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+  TemplateBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TemplateBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AnyoneMayReadThisOneFile
+            Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub arn:aws:s3:::${BucketName}/v1/cloudopt-aws.json
+Outputs:
+  TemplateUrl:
+    Description: Value for AWS_TEMPLATE_URL, once cloudopt-aws.json is uploaded there
+    Value: !Sub https://${BucketName}.s3.${AWS::Region}.amazonaws.com/v1/cloudopt-aws.json
