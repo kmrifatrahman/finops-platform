@@ -18,6 +18,7 @@ function setup(
   options: {
     status?: string;
     lastSyncAt?: Date | null;
+    createdAt?: Date;
     files?: (period: string) => BillingFile[];
     failLoadFor?: string;
     loadError?: Error;
@@ -34,6 +35,7 @@ function setup(
       config: {},
       externalId: 'ext',
       lastSyncAt: options.lastSyncAt === undefined ? null : options.lastSyncAt,
+      createdAt: options.createdAt ?? new Date('2026-11-01T00:00:00Z'),
     },
   };
   const repo = {
@@ -95,6 +97,18 @@ function setup(
 }
 
 const attempt = (n = 1) => ({ runId: RUN, attempt: n, maxAttempts: 3 });
+
+describe('a new cost export that has not arrived yet', () => {
+  const lastTry = async (options: Parameters<typeof setup>[0]) => {
+    const t = setup({ files: () => [], ...options });
+    await expect(syncConnection(t.deps, attempt(3))).rejects.toThrow(NO_FILES_MESSAGE);
+    return t.repo.markFailed.mock.calls[0]?.[1] as string | null;
+  };
+  it('is no problem of the connection in the first two days, and one afterwards', async () => {
+    expect(await lastTry({ createdAt: new Date('2026-12-14T00:00:00Z') })).toBeNull();
+    expect(await lastTry({ createdAt: new Date('2026-12-10T00:00:00Z') })).not.toBeNull();
+  });
+});
 
 describe('syncConnection', () => {
   it('first sync: backfills three months, keeps raw copies, loads and finalises each', async () => {

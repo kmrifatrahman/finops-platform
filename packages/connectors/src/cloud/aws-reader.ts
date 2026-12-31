@@ -122,7 +122,7 @@ export function awsSourceError(
   if (name === 'AccessDenied' || name === 'Forbidden') {
     const permission = step === 'read' ? 's3:GetObject' : 's3:ListBucket';
     return new BillingSourceError(
-      `The CloudOpt role cannot ${step === 'read' ? 'read files in' : 'list'} ${bucket} (missing ${permission}). Redeploy the CloudOpt CloudFormation template for this connection.`,
+      `The CloudOpt role cannot ${step === 'read' ? 'read files in' : 'list'} ${bucket} (missing ${permission}). Redeploy the CloudOpt CloudFormation template for this connection. If the bucket is encrypted with your own KMS key, allow the role to decrypt with it.`,
       { cause: error },
     );
   }

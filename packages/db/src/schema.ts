@@ -130,6 +130,12 @@ export const cloudConnections = pgTable(
   (t) => [
     uniqueIndex('cloud_connections_tenant_name_uq').on(t.tenantId, t.name),
     index('cloud_connections_tenant_idx').on(t.tenantId, t.createdAt),
+    // One connection per cloud account in a tenant, or its costs would count twice.
+    uniqueIndex('cloud_connections_account_uq').on(
+      t.tenantId,
+      t.provider,
+      sql`(coalesce(config->>'accountId', config->>'subscriptionId', config->>'billingAccountId'))`,
+    ),
   ],
 );
 
@@ -321,3 +327,30 @@ export const recommendations = pgTable(
     index('recommendations_tenant_idx').on(t.tenantId, t.status),
   ],
 );
+
+export const checkStatus = pgEnum('check_status', ['queued', 'running', 'done']);
+
+/**
+ * The latest check of a connection: can CloudOpt get in, find the bills and read the settings?
+ * One row per connection. Owners/Admins ask for a check; the worker does it and writes the result.
+ */
+export const connectionChecks = pgTable('connection_checks', {
+  connectionId: uuid('connection_id')
+    .primaryKey()
+    .references(() => cloudConnections.id, { onDelete: 'cascade' }),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  status: checkStatus('status').notNull().default('queued'),
+  source: ingestionSource('source'),
+  /** ConnectionCheckItem[] in @finops/contracts. */
+  items: jsonb('items')
+    .$type<{ id: string; status: string; message: string; missing: string[] }[]>()
+    .notNull()
+    .default(sql`'[]'::jsonb`),
+  error: text('error'),
+  /** Empty when CloudOpt started the check itself. */
+  requestedBy: uuid('requested_by'),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+});

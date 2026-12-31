@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   auditLog,
   cloudConnections,
+  connectionChecks,
   connectionPurges,
   createDb,
   createTenant,
@@ -241,6 +242,39 @@ describe('cloud connections', () => {
     expect(await names(alice, GLOBEX)).toEqual(['globex-prod']); // viewer can read
     expect(await names(bob, ACME)).toEqual([]); // not a member
     expect(await names(bob, GLOBEX)).toEqual(['globex-prod']);
+  });
+
+  it('lets owners ask for a check but never write its result', async () => {
+    interface Ctx {
+      userId: string;
+      tenantId: string;
+    }
+    const own: Ctx = { userId: alice, tenantId: ACME };
+    const id = async (ctx: Ctx) =>
+      (await withContext(db, ctx, (tx) => tx.select().from(cloudConnections)))[0]?.id ?? '';
+    const connectionId = await id(own);
+    const ask = (ctx: Ctx, values: Partial<typeof connectionChecks.$inferInsert> = {}) =>
+      withContext(db, ctx, (tx) =>
+        tx
+          .insert(connectionChecks)
+          .values({ connectionId, tenantId: ctx.tenantId, requestedBy: ctx.userId, ...values }),
+      );
+    await expect(ask(own, { status: 'done' })).rejects.toMatchObject(pgError('42501', /security/));
+    // Another tenant's connection, and a Viewer's own tenant
+    await expect(ask({ userId: bob, tenantId: GLOBEX })).rejects.toMatchObject(
+      pgError('42501', /security/),
+    );
+    const viewer = { userId: alice, tenantId: GLOBEX };
+    await expect(ask(viewer, { connectionId: await id(viewer) })).rejects.toMatchObject(
+      pgError('42501', /security/),
+    );
+    await ask(own);
+    await expect(
+      withContext(db, own, (tx) => tx.update(connectionChecks).set({ items: [] })),
+    ).rejects.toMatchObject(pgError('42501', /permission denied/));
+    const seen = (ctx: Ctx) => withContext(db, ctx, (tx) => tx.select().from(connectionChecks));
+    expect(await seen(own)).toHaveLength(1);
+    expect(await seen({ userId: bob, tenantId: GLOBEX })).toHaveLength(0);
   });
 
   it('stops viewers from changing or deleting connections', async () => {

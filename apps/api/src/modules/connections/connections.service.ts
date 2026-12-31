@@ -2,22 +2,46 @@ import { randomBytes } from 'node:crypto';
 import { type ApiEnv } from '@finops/config';
 import { onboardingFor, type PlatformIdentity } from '@finops/connectors';
 import {
+  ACCOUNT_ALREADY_CONNECTED,
   type Connection,
+  type ConnectionCheck,
+  connectionCheckSchema,
   connectionSchema,
   type CreateConnection,
   type Onboarding,
 } from '@finops/contracts';
-import { cloudConnections, type Db, withContext } from '@finops/db';
-import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { cloudConnections, connectionChecks, type Db, withContext } from '@finops/db';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { asc, eq } from 'drizzle-orm';
 import { type AppRequest, type Principal, type TenantContext } from '../../common/index.js';
+import { errorMessage } from '../../error-message.js';
 import { API_ENV, DB } from '../../infra/tokens.js';
 import { AuditService } from '../audit/index.js';
+import { CheckQueue } from './check-queue.js';
 
 type Row = typeof cloudConnections.$inferSelect;
 
-const isUniqueViolation = (error: unknown): boolean =>
-  (error as { cause?: { code?: unknown } } | null)?.cause?.code === '23505';
+/** The unique index an insert ran into, or null for any other error. */
+const violatedIndex = (error: unknown): string | null => {
+  const cause = (error as { cause?: { code?: unknown; constraint?: unknown } } | null)?.cause;
+  return cause?.code === '23505' ? String(cause.constraint) : null;
+};
+
+const toCheck = (row: typeof connectionChecks.$inferSelect): ConnectionCheck =>
+  connectionCheckSchema.parse({
+    ...row,
+    automatic: row.requestedBy === null,
+    requestedAt: row.requestedAt.toISOString(),
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+  });
 
 const toConnection = (row: Row): Connection =>
   connectionSchema.parse({
@@ -35,15 +59,18 @@ const toConnection = (row: Row): Connection =>
 
 @Injectable()
 export class ConnectionsService {
+  private readonly logger = new Logger(ConnectionsService.name);
   private readonly platform: PlatformIdentity;
 
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(API_ENV) env: ApiEnv,
     private readonly audit: AuditService,
+    private readonly checks: CheckQueue,
   ) {
     this.platform = {
       awsPrincipalArn: env.AWS_PLATFORM_ROLE_ARN,
+      awsTemplateUrl: env.AWS_TEMPLATE_URL,
       azureAppClientId: env.AZURE_PLATFORM_CLIENT_ID,
       gcpServiceAccount: env.GCP_PLATFORM_SERVICE_ACCOUNT,
     };
@@ -104,9 +131,11 @@ export class ConnectionsService {
         return toConnection(row);
       });
     } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new ConflictException('A connection with this name already exists');
+      const index = violatedIndex(error);
+      if (index === 'cloud_connections_account_uq') {
+        throw new ConflictException(ACCOUNT_ALREADY_CONNECTED);
       }
+      if (index) throw new ConflictException('A connection with this name already exists');
       throw error;
     }
   }
@@ -138,5 +167,67 @@ export class ConnectionsService {
 
   async onboarding(principal: Principal, tenant: TenantContext, id: string): Promise<Onboarding> {
     return onboardingFor(await this.get(principal, tenant, id), this.platform);
+  }
+
+  async latestCheck(
+    principal: Principal,
+    tenant: TenantContext,
+    id: string,
+  ): Promise<ConnectionCheck | null> {
+    await this.get(principal, tenant, id); // 404 if not visible
+    const [row] = await withContext(this.db, this.ctx(principal, tenant), (tx) =>
+      tx.select().from(connectionChecks).where(eq(connectionChecks.connectionId, id)),
+    );
+    return row ? toCheck(row) : null;
+  }
+
+  /** Records the request, then hands it to the worker, which alone can reach customer clouds. */
+  async requestCheck(
+    principal: Principal,
+    tenant: TenantContext,
+    id: string,
+    req: AppRequest,
+  ): Promise<ConnectionCheck> {
+    const connection = await this.get(principal, tenant, id);
+    if (connection.provider !== 'aws') {
+      throw new BadRequestException('Only AWS connections can be checked for now');
+    }
+    const check = await withContext(this.db, this.ctx(principal, tenant), async (tx) => {
+      const request = {
+        status: 'queued' as const,
+        requestedBy: principal.userId,
+        requestedAt: new Date(),
+      };
+      const [row] = await tx
+        .insert(connectionChecks)
+        .values({ connectionId: id, tenantId: tenant.tenantId, ...request })
+        .onConflictDoUpdate({
+          target: connectionChecks.connectionId,
+          set: request,
+          setWhere: eq(connectionChecks.status, 'done'),
+        })
+        .returning();
+      if (!row) throw new ConflictException('This connection is already being checked');
+      await this.audit.recordInTx(tx, {
+        action: 'connection.check',
+        outcome: 'success',
+        principal,
+        tenantId: tenant.tenantId,
+        targetType: 'cloud_connection',
+        targetId: id,
+        metadata: {},
+        request: req,
+      });
+      return toCheck(row);
+    });
+    try {
+      await this.checks.enqueue({ connectionId: id });
+    } catch (error) {
+      this.logger.warn(`Could not enqueue check of ${id}: ${errorMessage(error)}`);
+      throw new ServiceUnavailableException(
+        'The check was recorded but the job queue is unavailable. It will start automatically once the queue is back.',
+      );
+    }
+    return check;
   }
 }

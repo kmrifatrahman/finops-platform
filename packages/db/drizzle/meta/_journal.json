@@ -71,6 +71,20 @@
       "when": 1798690444010,
       "tag": "0009_scans_recommendations_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798694815417,
+      "tag": "0010_connection_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798694821540,
+      "tag": "0011_connection_checks_rls",
+      "breakpoints": true
     }
   ]
 }

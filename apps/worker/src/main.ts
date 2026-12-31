@@ -2,6 +2,7 @@ import { loadEnv, throttledErrorLog, workerEnvSchema } from '@finops/config';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { pino } from 'pino';
+import { startChecking } from './checking/runtime.js';
 import { HEARTBEAT_JOB, processHeartbeat, scheduleHeartbeat, SYSTEM_QUEUE } from './heartbeat.js';
 import { errorMessage } from './error-message.js';
 import { startIngestion } from './ingestion/runtime.js';
@@ -56,11 +57,18 @@ worker.on(
 
 const stopIngestion = await startIngestion(env, connection, logger);
 const stopScanning = await startScanning(env, connection, logger);
+const stopChecking = await startChecking(env, connection, logger);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
     logger.info({ signal }, 'shutting down');
-    void Promise.allSettled([worker.close(), queue.close(), stopIngestion(), stopScanning()])
+    void Promise.allSettled([
+      worker.close(),
+      queue.close(),
+      stopIngestion(),
+      stopScanning(),
+      stopChecking(),
+    ])
       .then(() => {
         connection.disconnect();
         return shutdownTelemetry();

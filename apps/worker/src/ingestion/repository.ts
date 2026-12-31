@@ -1,11 +1,11 @@
 import { cloudConnections, connectionPurges, type Db, ingestionRuns } from '@finops/db';
-import { and, asc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, ne, not, sql } from 'drizzle-orm';
 import { type SourceConnection } from '@finops/connectors';
 
 /** Postgres access for ingestion, as the finops_worker role (ADR-020). */
 export interface RunWithConnection {
   run: { id: string; status: string; attempts: number };
-  connection: SourceConnection & { lastSyncAt: Date | null };
+  connection: SourceConnection & { lastSyncAt: Date | null; createdAt: Date };
 }
 
 export interface IngestionRepository {
@@ -20,7 +20,8 @@ export interface IngestionRepository {
   markRunning(runId: string, source: 'sample' | 'cloud'): Promise<void>;
   markRetrying(runId: string, error: string): Promise<void>;
   markSucceeded(runId: string, periods: string[], rowsLoaded: number): Promise<void>;
-  markFailed(runId: string, connectionId: string, error: string): Promise<void>;
+  /** Without a connectionId only the run fails; the connection keeps its status. */
+  markFailed(runId: string, connectionId: string | null, error: string): Promise<void>;
   /** Fails a run that is still queued or running (the queue gave up on it without our handler). */
   failRunIfActive(runId: string, error: string): Promise<boolean>;
   markConnectionSynced(connectionId: string): Promise<void>;
@@ -36,7 +37,16 @@ export function createIngestionRepository(db: Db): IngestionRepository {
       db
         .select({ id: cloudConnections.id, tenantId: cloudConnections.tenantId })
         .from(cloudConnections)
-        .where(ne(cloudConnections.status, 'disabled')),
+        .where(
+          and(
+            ne(cloudConnections.status, 'disabled'),
+            // Still being set up: the connection check starts the first sync.
+            not(
+              and(eq(cloudConnections.provider, 'aws'), eq(cloudConnections.status, 'pending')) ??
+                sql`false`,
+            ),
+          ),
+        ),
 
     async createScheduledRun(connection) {
       const [row] = await db
@@ -82,6 +92,7 @@ export function createIngestionRepository(db: Db): IngestionRepository {
           config: cloudConnections.config,
           externalId: cloudConnections.externalId,
           lastSyncAt: cloudConnections.lastSyncAt,
+          createdAt: cloudConnections.createdAt,
         })
         .from(ingestionRuns)
         .innerJoin(cloudConnections, eq(cloudConnections.id, ingestionRuns.connectionId))
@@ -96,6 +107,7 @@ export function createIngestionRepository(db: Db): IngestionRepository {
           config: row.config,
           externalId: row.externalId,
           lastSyncAt: row.lastSyncAt,
+          createdAt: row.createdAt,
         },
       };
     },
@@ -134,6 +146,7 @@ export function createIngestionRepository(db: Db): IngestionRepository {
         .update(ingestionRuns)
         .set({ status: 'failed', error, finishedAt: new Date() })
         .where(eq(ingestionRuns.id, runId));
+      if (connectionId === null) return;
       await db
         .update(cloudConnections)
         .set({ status: 'error', lastError: error, updatedAt: new Date() })

@@ -65,6 +65,7 @@ export function gcpOnboarding(config: GcpConnectionConfig, platform: PlatformIde
   const sa = platform.gcpServiceAccount ?? PLACEHOLDER.gcp;
   return {
     provider: 'gcp',
+    launchUrl: null,
     warning: platform.gcpServiceAccount ? null : DEV_WARNING,
     steps: [
       `In Billing → Billing export, enable "Detailed usage cost" export to BigQuery dataset ` +
@@ -72,7 +73,7 @@ export function gcpOnboarding(config: GcpConnectionConfig, platform: PlatformIde
       'Run the gcloud script or apply the Terraform below as someone who can manage IAM on the ' +
         'billing account and project. Both grant read-only roles only.',
       `CloudOpt reads table ${c.projectId}.${c.dataset}.${c.table}. Exports start within a few hours; ` +
-        'then use "Test connection".',
+        'then use "Sync now".',
     ],
     artifacts: [
       {

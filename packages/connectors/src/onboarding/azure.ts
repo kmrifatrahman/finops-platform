@@ -104,6 +104,7 @@ export function azureOnboarding(
   const clientId = platform.azureAppClientId ?? PLACEHOLDER.azure;
   return {
     provider: 'azure',
+    launchUrl: null,
     warning: platform.azureAppClientId ? null : DEV_WARNING,
     steps: [
       `A Global Administrator of Entra tenant ${c.directoryTenantId} grants consent to the CloudOpt app: ` +
@@ -115,7 +116,7 @@ export function azureOnboarding(
       `In Cost Management → Exports, with subscription ${c.subscriptionId} as the scope, create a daily ` +
         '"Cost and usage details (FOCUS)" export (file type CSV, compression Gzip) to storage ' +
         `account ${c.storageAccount}, container ${c.container}, directory ${c.exportDirectory}.`,
-      'When the first export has run, use "Test connection".',
+      'When the first export has run, use "Sync now".',
     ],
     artifacts: [
       {

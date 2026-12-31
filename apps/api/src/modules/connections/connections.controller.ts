@@ -1,5 +1,7 @@
 import {
   type Connection,
+  type ConnectionCheck,
+  type ConnectionCheckResult,
   type CreateConnection,
   createConnectionSchema,
   type Onboarding,
@@ -77,6 +79,31 @@ export class ConnectionsController {
     @Param('id', uuid) id: string,
   ): Promise<Onboarding> {
     return this.connections.onboarding(principal, tenant, id);
+  }
+
+  @Get(':id/check')
+  @RequirePermission('connections:read')
+  @Header('Cache-Control', 'no-store')
+  async latestCheck(
+    @CurrentPrincipal() principal: Principal,
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', uuid) id: string,
+  ): Promise<ConnectionCheckResult> {
+    return { check: await this.connections.latestCheck(principal, tenant, id) };
+  }
+
+  /** Queues a check. 202: the worker does it; poll the GET for the result. */
+  @Post(':id/check')
+  @HttpCode(202)
+  @RequirePermission('connections:manage')
+  @Audited('connection.check', { recordedByService: true })
+  check(
+    @CurrentPrincipal() principal: Principal,
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', uuid) id: string,
+    @Req() req: AppRequest,
+  ): Promise<ConnectionCheck> {
+    return this.connections.requestCheck(principal, tenant, id, req);
   }
 
   @Delete(':id')

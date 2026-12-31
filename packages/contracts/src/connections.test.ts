@@ -17,6 +17,22 @@ describe('createConnectionSchema', () => {
     });
   });
 
+  it('names the bucket itself when the template creates it, differently every time', () => {
+    const bucket = () =>
+      createConnectionSchema.parse({ ...aws, config: { accountId: '123456789012' } }).config;
+    expect(bucket()).toMatchObject({
+      exportSetup: 'create',
+      exportBucket: expect.stringMatching(/^cloudopt-exports-123456789012-[0-9a-f]{8}$/) as string,
+    });
+    expect(bucket()).not.toEqual(bucket());
+  });
+
+  it('asks for the bucket when the customer already has an export', () => {
+    const config = { accountId: '123456789012', exportSetup: 'existing' };
+    const result = createConnectionSchema.safeParse({ ...aws, config });
+    expect(result.error?.issues.map((i) => i.path.join('.'))).toEqual(['config.exportBucket']);
+  });
+
   it.each([
     ['account id', { accountId: '1234' }],
     ['bucket with shell characters', { exportBucket: 'bucket;rm -rf' }],

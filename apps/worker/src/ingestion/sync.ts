@@ -73,6 +73,9 @@ export function userFacingError(error: unknown): string {
 export const NO_FILES_MESSAGE =
   'No billing files were found for this connection. A new cost export can take up to 24 hours to arrive; otherwise check the location of the export. CloudOpt checks again automatically.';
 
+/** How long a new export may take to arrive before its absence counts as a problem. */
+const FIRST_EXPORT_MS = 48 * 60 * 60 * 1000;
+
 /** Thrown inside the sync when the connection was deleted meanwhile; ends the run quietly. */
 class ConnectionDeleted extends Error {}
 
@@ -148,7 +151,11 @@ export async function syncConnection(deps: SyncDeps, attempt: SyncAttempt): Prom
     }
     const shown = userFacingError(error);
     if (attempt.attempt >= attempt.maxAttempts) {
-      await repo.markFailed(attempt.runId, connection.id, shown);
+      const stillWaiting =
+        shown === NO_FILES_MESSAGE &&
+        connection.lastSyncAt === null &&
+        now().getTime() - connection.createdAt.getTime() < FIRST_EXPORT_MS;
+      await repo.markFailed(attempt.runId, stillWaiting ? null : connection.id, shown);
     } else {
       await repo.markRetrying(attempt.runId, shown);
     }

@@ -43,6 +43,21 @@ export async function planScans(deps: {
   return { queued: lost.length + due.length, stale };
 }
 
+/** The job id is the run id, so adding a run twice never scans twice. */
+export async function enqueueScan(queue: Queue, runId: string): Promise<void> {
+  await queue.add(
+    SCAN_CONNECTION_JOB,
+    { runId },
+    {
+      jobId: runId,
+      attempts: SCAN_JOB_ATTEMPTS,
+      backoff: { type: 'exponential', delay: SCAN_JOB_BACKOFF_MS },
+      removeOnComplete: 200,
+      removeOnFail: 500,
+    },
+  );
+}
+
 /** Starts the scan queue, its worker and its schedule. Returns a function that stops them. */
 export async function startScanning(
   env: WorkerEnv,
@@ -82,19 +97,7 @@ export async function startScanning(
       logger.error(f, 'scan queue error');
     }),
   );
-  const enqueue = async (runId: string) => {
-    await queue.add(
-      SCAN_CONNECTION_JOB,
-      { runId },
-      {
-        jobId: runId,
-        attempts: SCAN_JOB_ATTEMPTS,
-        backoff: { type: 'exponential', delay: SCAN_JOB_BACKOFF_MS },
-        removeOnComplete: 200,
-        removeOnFail: 500,
-      },
-    );
-  };
+  const enqueue = (runId: string) => enqueueScan(queue, runId);
 
   const worker = new Worker(
     SCAN_QUEUE,

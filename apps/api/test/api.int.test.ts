@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import { createAccessTokenVerifier } from '@finops/auth';
 import { apiEnvSchema } from '@finops/config';
 import {
+  ACCOUNT_ALREADY_CONNECTED,
+  connectionCheckResultSchema,
   auditLogPageSchema,
   connectionListSchema,
   connectionSchema,
@@ -319,10 +321,10 @@ describe('costs', () => {
 });
 
 describe('cloud connections', () => {
-  const awsInput = (name: string) => ({
+  const awsInput = (name: string, accountId = '123456789012') => ({
     provider: 'aws',
     name,
-    config: { accountId: '123456789012', exportBucket: 'acme-cost-exports' },
+    config: { accountId, exportBucket: 'acme-cost-exports' },
   });
 
   it('lets an owner add a connection and see its read-only onboarding', async () => {
@@ -350,9 +352,48 @@ describe('cloud connections', () => {
     const duplicate = await call('POST', '/connections', {
       user: DEV_USERS.alice,
       tenant: ACME,
-      body: awsInput('AWS production'),
+      body: awsInput('AWS production', '210987654321'),
     });
     expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.json()).toMatchObject({ message: expect.stringContaining('name') as string });
+
+    // The same account under another name would count its costs twice; other tenants may add it.
+    const sameAccount = await call('POST', '/connections', {
+      user: DEV_USERS.alice,
+      tenant: ACME,
+      body: awsInput('Same account'),
+    });
+    expect(sameAccount.statusCode).toBe(409);
+    expect(sameAccount.json()).toMatchObject({ message: ACCOUNT_ALREADY_CONNECTED });
+    const elsewhere = await call('POST', '/connections', {
+      user: DEV_USERS.bob,
+      tenant: GLOBEX,
+      body: awsInput('Same account'),
+    });
+    expect(elsewhere.statusCode).toBe(201);
+  });
+
+  it('queues a check for the worker, one at a time, for Owners and Admins only', async () => {
+    const list = connectionListSchema.parse(
+      (await call('GET', '/connections', { user: DEV_USERS.alice, tenant: ACME })).json(),
+    );
+    const url = `/connections/${list.connections[0]?.id ?? ''}/check`;
+    const alice = { user: DEV_USERS.alice, tenant: ACME };
+    expect((await call('GET', url, alice)).json()).toEqual({ check: null });
+    // Without Redis the request is kept; the worker's planner queues it later.
+    expect([202, 503]).toContain((await call('POST', url, alice)).statusCode);
+    const { check } = connectionCheckResultSchema.parse((await call('GET', url, alice)).json());
+    expect(check).toMatchObject({ status: 'queued', automatic: false, items: [] });
+    expect((await call('POST', url, alice)).statusCode).toBe(409);
+    // Another tenant neither sees nor starts it.
+    const bob = { user: DEV_USERS.bob, tenant: GLOBEX };
+    expect((await call('GET', url, bob)).statusCode).toBe(404);
+    expect((await call('POST', url, bob)).statusCode).toBe(404);
+    const globex = connectionListSchema.parse((await call('GET', '/connections', bob)).json());
+    const asViewer = { user: DEV_USERS.alice, tenant: GLOBEX };
+    const other = `/connections/${globex.connections[0]?.id ?? ''}/check`;
+    expect((await call('POST', other, asViewer)).statusCode).toBe(403);
+    expect((await call('GET', other, asViewer)).statusCode).toBe(200);
   });
 
   it('keeps connections inside their tenant', async () => {
@@ -443,7 +484,7 @@ describe('connection syncs', () => {
         body: {
           provider: 'aws',
           name,
-          config: { accountId: '123456789012', exportBucket: 'sync-test-exports' },
+          config: { accountId: '222222222222', exportBucket: 'sync-test-exports' },
         },
       });
       expect(res.statusCode).toBe(201);
@@ -565,7 +606,7 @@ describe('recommendations', () => {
       body: {
         provider: 'aws',
         name: 'to scan',
-        config: { accountId: '123456789012', exportBucket: 'acme-cost-exports' },
+        config: { accountId: '333333333333', exportBucket: 'acme-cost-exports' },
       },
     });
     connectionId = connectionSchema.parse(created.json()).id;

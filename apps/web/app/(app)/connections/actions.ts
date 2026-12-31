@@ -1,11 +1,25 @@
 'use server';
 
-import { connectionSchema, createConnectionSchema, ingestionRunSchema } from '@finops/contracts';
+import {
+  ACCOUNT_ALREADY_CONNECTED,
+  type CloudProvider,
+  connectionCheckSchema,
+  connectionSchema,
+  createConnectionSchema,
+  ingestionRunSchema,
+} from '@finops/contracts';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { ApiError, apiCall } from '@/lib/server/api';
 import { getAppContext } from '@/lib/server/app-context';
+
+/** The field that names the cloud account, per provider. */
+const ACCOUNT_FIELD: Record<CloudProvider, string> = {
+  aws: 'config.accountId',
+  azure: 'config.subscriptionId',
+  gcp: 'config.billingAccountId',
+};
 
 export interface ConnectionFormState {
   error?: string;
@@ -65,6 +79,12 @@ export async function createConnection(
     });
     id = created.id;
   } catch (error) {
+    if (error instanceof ApiError && error.message === ACCOUNT_ALREADY_CONNECTED) {
+      return {
+        fieldErrors: { [ACCOUNT_FIELD[parsed.data.provider]]: ACCOUNT_ALREADY_CONNECTED },
+        values,
+      };
+    }
     if (error instanceof ApiError && error.status === 409) {
       return { fieldErrors: { name: 'A connection with this name already exists.' }, values };
     }
@@ -120,4 +140,29 @@ export async function syncConnection(_previous: SyncState, formData: FormData): 
   }
   revalidatePath(`/connections/${id.data}`);
   return {};
+}
+
+/** Asks the API to check a connection now; the page polls while the worker does it. */
+export async function checkConnection(
+  _previous: SyncState,
+  formData: FormData,
+): Promise<SyncState> {
+  const { current, activeTenant } = await getAppContext();
+  const id = z.uuid().safeParse(formData.get('id'));
+  if (!activeTenant || !id.success) redirect('/connections');
+  let error: string | undefined;
+  try {
+    await apiCall(current.session, `/connections/${id.data}/check`, connectionCheckSchema, {
+      method: 'POST',
+      tenantId: activeTenant.tenantId,
+    });
+  } catch (e) {
+    const status = e instanceof ApiError ? e.status : 0;
+    if (status === 403) error = 'Only Owners and Admins can check a connection.';
+    else if (status === 503) error = 'The check starts as soon as the job queue is available.';
+    // 409: CloudOpt is checking already, which the refreshed page shows.
+    else if (status !== 409) error = 'The check could not be started. Please try again.';
+  }
+  revalidatePath(`/connections/${id.data}`);
+  return error ? { error } : {};
 }

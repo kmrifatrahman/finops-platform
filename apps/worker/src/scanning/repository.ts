@@ -1,12 +1,12 @@
 import { type SourceConnection } from '@finops/connectors';
 import { cloudConnections, type Db, recommendations, scanRuns } from '@finops/db';
 import { type Finding } from '@finops/recommendations';
-import { and, eq, gt, inArray, isNotNull, lt, ne, notExists } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, lt, ne, notExists, or } from 'drizzle-orm';
 import { type ScanRepository } from './scan.js';
 import { isFixed, type KnownRecommendation, whenFoundAgain } from './status.js';
 
 export interface ScanPlanRepository {
-  /** Creates a scheduled run for every synced AWS connection without a run since `since`. */
+  /** Creates a scheduled run for every working AWS connection without a run since `since`. */
   createDueRuns(since: Date): Promise<string[]>;
   queuedRuns(before: Date): Promise<string[]>;
   failStaleRuns(before: Date, error: string): Promise<number>;
@@ -42,8 +42,8 @@ export function createScanRepository(db: Db): ScanRepository & ScanPlanRepositor
           and(
             eq(cloudConnections.provider, 'aws'),
             ne(cloudConnections.status, 'disabled'),
-            // Before the first sync the customer may not have set up access yet.
-            isNotNull(cloudConnections.lastSyncAt),
+            // Until a check or a sync worked, the customer may not have set up access yet.
+            or(isNotNull(cloudConnections.lastSyncAt), eq(cloudConnections.status, 'healthy')),
             notExists(
               db
                 .select({ id: scanRuns.id })

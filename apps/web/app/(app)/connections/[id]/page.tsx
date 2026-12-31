@@ -1,13 +1,15 @@
 import { can } from '@finops/auth';
 import {
+  connectionCheckResultSchema,
   connectionSchema,
   ingestionRunListSchema,
   onboardingSchema,
   PROVIDER_LABELS,
 } from '@finops/contracts';
-import { Download, TriangleAlert } from 'lucide-react';
+import { Download, ExternalLink, TriangleAlert } from 'lucide-react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { CheckPanel } from '@/components/check-panel';
 import { ConnectionStatusBadge } from '@/components/connection-status';
 import { CopyButton } from '@/components/copy-button';
 import { SyncPanel } from '@/components/sync-panel';
@@ -28,18 +30,54 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
   if (!activeTenant) return null;
   const opts = { tenantId: activeTenant.tenantId };
 
-  let connection, onboarding, runs;
+  let connection, onboarding, runs, check;
   try {
-    [connection, onboarding, { runs }] = await Promise.all([
+    [connection, onboarding, { runs }, { check }] = await Promise.all([
       apiCall(current.session, `/connections/${id}`, connectionSchema, opts),
       apiCall(current.session, `/connections/${id}/onboarding`, onboardingSchema, opts),
       apiCall(current.session, `/connections/${id}/runs`, ingestionRunListSchema, opts),
+      apiCall(current.session, `/connections/${id}/check`, connectionCheckResultSchema, opts),
     ]);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
     throw error;
   }
   const canManage = can(activeTenant.role, 'connections:manage');
+
+  const provider = PROVIDER_LABELS[connection.provider];
+  const setup = (
+    <Card>
+      <CardHeader>
+        <CardTitle>Set up read-only access</CardTitle>
+        <CardDescription>
+          Follow these steps in your {provider} account. CloudOpt can only read; it never sees a
+          password or key.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {onboarding.launchUrl && (
+          <Button
+            asChild
+            variant={connection.status === 'healthy' ? 'outline' : 'default'}
+            className="self-start"
+          >
+            <a href={onboarding.launchUrl} target="_blank" rel="noopener noreferrer">
+              <ExternalLink aria-hidden />
+              Open {provider}
+            </a>
+          </Button>
+        )}
+        <ol className="list-decimal space-y-2 pl-5 text-sm" data-testid="steps">
+          {onboarding.steps.map((step) => (
+            <li key={step} className="break-words">
+              {step}
+            </li>
+          ))}
+        </ol>
+      </CardContent>
+    </Card>
+  );
+  const waiting = connection.status === 'pending';
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-6">
@@ -74,6 +112,27 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
         </div>
       )}
 
+      {waiting && setup}
+
+      {connection.provider === 'aws' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Connection check</CardTitle>
+            <CardDescription>
+              Shows whether CloudOpt can reach your account, find your bills and read your settings.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <CheckPanel
+              connectionId={connection.id}
+              check={check}
+              waiting={waiting}
+              canManage={canManage}
+            />
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Billing data</CardTitle>
@@ -92,23 +151,7 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Set up read-only access</CardTitle>
-          <CardDescription>
-            Follow these steps in your {PROVIDER_LABELS[connection.provider]} account.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ol className="list-decimal space-y-2 pl-5 text-sm" data-testid="steps">
-            {onboarding.steps.map((step) => (
-              <li key={step} className="break-words">
-                {step}
-              </li>
-            ))}
-          </ol>
-        </CardContent>
-      </Card>
+      {!waiting && setup}
 
       {onboarding.artifacts.map((artifact) => (
         <Card key={artifact.filename}>

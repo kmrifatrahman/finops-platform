@@ -100,6 +100,17 @@ export function billingSource(
   });
 }
 
+/** The job id is the run id, so adding a run twice never syncs twice. */
+export async function enqueueSync(queue: Queue, job: SyncConnectionJob): Promise<void> {
+  await queue.add(SYNC_CONNECTION_JOB, job, {
+    jobId: job.runId,
+    attempts: SYNC_JOB_ATTEMPTS,
+    backoff: { type: 'exponential', delay: SYNC_JOB_BACKOFF_MS },
+    removeOnComplete: 500,
+    removeOnFail: 1000,
+  });
+}
+
 /** Starts the ingestion queue, its worker and its schedules. Returns a function that stops them. */
 export async function startIngestion(
   env: WorkerEnv,
@@ -135,15 +146,7 @@ export async function startIngestion(
       logger.error(f, 'ingestion queue error');
     }),
   );
-  const enqueue = async (job: SyncConnectionJob) => {
-    await queue.add(SYNC_CONNECTION_JOB, job, {
-      jobId: job.runId,
-      attempts: SYNC_JOB_ATTEMPTS,
-      backoff: { type: 'exponential', delay: SYNC_JOB_BACKOFF_MS },
-      removeOnComplete: 500,
-      removeOnFail: 1000,
-    });
-  };
+  const enqueue = (job: SyncConnectionJob) => enqueueSync(queue, job);
 
   const worker = new Worker(
     INGESTION_QUEUE,

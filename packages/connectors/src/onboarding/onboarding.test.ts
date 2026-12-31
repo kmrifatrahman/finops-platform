@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   awsCloudFormation,
+  awsLaunchUrl,
+  awsTemplate,
   AZURE_READ_ROLES,
   GCP_ROLES,
   onboardingFor,
@@ -20,6 +22,7 @@ const AWS = {
   config: {
     accountId: '123456789012',
     roleName: 'CloudOptReadOnly',
+    exportSetup: 'create' as const,
     exportBucket: 'acme-cost-exports',
     exportPrefix: 'cloudopt/focus',
     exportRegion: 'us-east-1',
@@ -61,7 +64,8 @@ type Resources = Record<string, { Type: string; Properties: Record<string, unkno
 const READ_ONLY_ACTION = /^[a-z0-9-]+:(Get|List|Describe|View)[A-Za-z*]*$/;
 
 describe('AWS template', () => {
-  const resources = awsCloudFormation(AWS.config, AWS.externalId, PLATFORM).Resources as Resources;
+  const template = awsCloudFormation(AWS.config, AWS.externalId, PLATFORM);
+  const resources = template.Resources as Resources;
   const role = resources.CloudOptReadOnlyRole?.Properties as {
     AssumeRolePolicyDocument: { Statement: Statement[] };
     Policies: { PolicyDocument: { Statement: Statement[] } }[];
@@ -97,7 +101,8 @@ describe('AWS template', () => {
     const [trust] = role.AssumeRolePolicyDocument.Statement;
     expect(trust?.Principal).toEqual({ AWS: PLATFORM.awsPrincipalArn });
     expect(trust?.Action).toBe('sts:AssumeRole');
-    expect(trust?.Condition?.StringEquals?.['sts:ExternalId']).toBe(AWS.externalId);
+    expect(trust?.Condition?.StringEquals?.['sts:ExternalId']).toEqual({ Ref: 'ExternalId' });
+    expect(template.Parameters.ExternalId.Default).toBe(AWS.externalId);
   });
 
   it('lets only AWS billing services write to the export bucket', () => {
@@ -106,16 +111,109 @@ describe('AWS template', () => {
     };
     for (const s of policy.Statement.filter((x) => x.Effect === 'Allow')) {
       expect(s.Principal).toEqual({
-        Service: ['billingreports.amazonaws.com', 'bcm-data-exports.amazonaws.com'],
+        Service: ['bcm-data-exports.amazonaws.com'],
       });
-      expect(s.Condition?.StringEquals?.['aws:SourceAccount']).toBe(AWS.config.accountId);
+      expect(s.Condition?.StringEquals?.['aws:SourceAccount']).toEqual({ Ref: 'AWS::AccountId' });
     }
     const bucket = resources.CostExportBucket?.Properties as Record<string, unknown>;
     expect(bucket.PublicAccessBlockConfiguration).toMatchObject({ BlockPublicPolicy: true });
   });
 
+  it('creates a daily export that the bill reader understands, after the bucket allows it', () => {
+    const { Type, Properties, ...rest } = resources.CostExport ?? { Type: '', Properties: {} };
+    expect(Type).toBe('AWS::BCMDataExports::Export');
+    expect(rest).toEqual({ Condition: 'WithExport', DependsOn: 'CostExportBucketPolicy' });
+    const text = JSON.stringify(Properties);
+    expect(text).toMatch(/SELECT [\w, ]+ FROM FOCUS_1_0_AWS"/);
+    expect(text).toContain('"Compression":"GZIP","Format":"TEXT_OR_CSV"');
+  });
+
+  it('creates only the role for a customer who already has an export', () => {
+    const existing = awsCloudFormation(
+      { ...AWS.config, exportSetup: 'existing' },
+      AWS.externalId,
+      PLATFORM,
+    );
+    expect(existing.Parameters.CreateExport.Default).toBe('no');
+    const always = Object.entries(resources).filter(([, r]) => !('Condition' in r));
+    expect(always.map(([name]) => name)).toEqual(['CloudOptReadOnlyRole']);
+  });
+
+  it('keeps names of other files in the bucket hidden from CloudOpt', () => {
+    const list = role.Policies.flatMap((p) => p.PolicyDocument.Statement).find((s) =>
+      s.Action.includes('s3:ListBucket'),
+    );
+    expect(list?.Condition?.StringLike?.['s3:prefix']).toEqual({
+      'Fn::Sub': '${ExportPrefix}/*',
+    });
+  });
+
+  it('refers only to parameters and resources that exist', () => {
+    const text = JSON.stringify(template);
+    const known = [...Object.keys(template.Parameters), ...Object.keys(resources)];
+    const used = [
+      ...[...text.matchAll(/"Ref":"([^"]+)"/g)].map((m) => m[1]),
+      ...[...text.matchAll(/\$\{([^}]+)\}/g)].map((m) => m[1]),
+    ].filter((name) => !name?.startsWith('AWS::'));
+    expect(used.length).toBeGreaterThan(5);
+    for (const name of used) expect(known).toContain(name);
+  });
+
+  it('has nothing about a customer in the public copy', () => {
+    const text = JSON.stringify(awsTemplate(PLATFORM));
+    for (const own of [AWS.externalId, AWS.config.accountId, AWS.config.exportBucket]) {
+      expect(text).not.toContain(own);
+    }
+  });
+
   it('refuses an unsafe external id', () => {
     expect(() => awsCloudFormation(AWS.config, 'x" } , "Evil', PLATFORM)).toThrow();
+  });
+});
+
+describe('Open AWS link', () => {
+  const hosted = {
+    ...PLATFORM,
+    awsTemplateUrl: 'https://cloudopt-public.s3.us-east-1.amazonaws.com/v1/cloudopt-aws.json',
+  };
+
+  it('opens a filled-in stack; every value is a parameter of the template', () => {
+    const url = awsLaunchUrl(AWS.config, AWS.externalId, hosted) ?? '';
+    const [page, query = ''] = url.split('#/stacks/create/review?');
+    expect(page).toBe(
+      'https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1',
+    );
+    const values = Object.fromEntries(new URLSearchParams(query));
+    expect(values).toEqual({
+      templateURL: hosted.awsTemplateUrl,
+      stackName: 'cloudopt-readonly',
+      param_ExternalId: AWS.externalId,
+      param_CreateExport: 'yes',
+      param_ExportBucket: 'acme-cost-exports',
+      param_ExportPrefix: 'cloudopt/focus',
+      param_RoleName: 'CloudOptReadOnly',
+    });
+    const parameters = awsTemplate(hosted).Parameters;
+    for (const [name, value] of Object.entries(values)) {
+      if (!name.startsWith('param_')) continue;
+      const rule = parameters[name.slice(6) as keyof typeof parameters];
+      if (rule.AllowedPattern) expect(value).toMatch(new RegExp(rule.AllowedPattern as string));
+    }
+  });
+
+  it('is offered only with both a hosted template and our identity', () => {
+    expect(onboardingFor(AWS, hosted).launchUrl).toContain('#/stacks/create/review?');
+    expect(onboardingFor(AWS, PLATFORM).launchUrl).toBeNull();
+    expect(onboardingFor(AWS, { awsTemplateUrl: hosted.awsTemplateUrl }).launchUrl).toBeNull();
+  });
+
+  it.each([
+    'http://b.s3.us-east-1.amazonaws.com/t.json',
+    'https://evil.example/t.json',
+    'https://evil.example/b.s3.us-east-1.amazonaws.com/t.json',
+    'https://b.s3.us-east-1.amazonaws.com/t.json?x=1',
+  ])('refuses the template address %s', (awsTemplateUrl) => {
+    expect(() => onboardingFor(AWS, { ...PLATFORM, awsTemplateUrl })).toThrow();
   });
 });
 

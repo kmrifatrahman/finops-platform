@@ -31,6 +31,8 @@ export const apiEnvSchema = baseEnvSchema.extend({
   // Platform identities customers grant read-only access to. Unset in local dev (templates then
   // show placeholders); set per environment at go-live (ADR-017).
   AWS_PLATFORM_ROLE_ARN: optionalString,
+  /** Public S3 address of our CloudFormation template; enables the "Open AWS" button. */
+  AWS_TEMPLATE_URL: optionalString,
   AZURE_PLATFORM_CLIENT_ID: optionalString,
   GCP_PLATFORM_SERVICE_ACCOUNT: optionalString,
 });
