@@ -1,14 +1,11 @@
-# CloudOpt's own AWS account: the one role that customers' read-only roles trust, and a public
-# bucket for the customer template. Deploy once, in an account that holds nothing else (us-east-1):
+# CloudOpt's own AWS account: the one role that customers' read-only roles trust.
+# Deploy once, in an account that holds nothing else (us-east-1):
 #   aws cloudformation deploy --template-file infra/aws/cloudopt-platform.yaml \
-#     --stack-name cloudopt-platform --region us-east-1 --capabilities CAPABILITY_NAMED_IAM \
-#     --parameter-overrides TemplateBucketName=<a free bucket name>
+#     --stack-name cloudopt-platform --region us-east-1 --capabilities CAPABILITY_NAMED_IAM
+# The public address for the customer template ("Open AWS" button) is not here: a public bucket is
+# still to be decided (ADR-024).
 AWSTemplateFormatVersion: '2010-09-09'
-Description: CloudOpt platform identity and the public copy of the customer template.
-Parameters:
-  TemplateBucketName:
-    Type: String
-    Description: Free S3 bucket name. Everything under v1/ in it is public.
+Description: CloudOpt platform identity.
 Resources:
   PlatformRole:
     Type: AWS::IAM::Role
@@ -37,36 +34,7 @@ Resources:
               - Effect: Deny
                 Action: sts:AssumeRole
                 Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/*
-  TemplateBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      BucketName: !Ref TemplateBucketName
-      VersioningConfiguration:
-        Status: Enabled
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        IgnorePublicAcls: true
-        BlockPublicPolicy: false
-        RestrictPublicBuckets: false
-  TemplateBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref TemplateBucket
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Sid: AnyoneMayReadTheTemplate
-            Effect: Allow
-            Principal: '*'
-            Action: s3:GetObject
-            Resource: !Sub arn:aws:s3:::${TemplateBucketName}/v1/*
 Outputs:
   PlatformRoleArn:
     Description: Value for AWS_PLATFORM_ROLE_ARN
     Value: !GetAtt PlatformRole.Arn
-  TemplateUrl:
-    Description: Value for AWS_TEMPLATE_URL, once cloudopt-aws.json is uploaded there
-    Value: !Sub https://${TemplateBucketName}.s3.${AWS::Region}.amazonaws.com/v1/cloudopt-aws.json

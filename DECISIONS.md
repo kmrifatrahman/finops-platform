@@ -301,8 +301,11 @@ whether the setup worked.
 - **Waiting is not failing:** scheduled syncs skip AWS connections that never worked, and a new export may take 48 hours before its
   absence counts as a problem.
 - **One connection per cloud account and organisation** (unique index), or its costs would count twice.
-- **CloudOpt's own account** is described in `infra/aws/cloudopt-platform.yaml`: one role that can only enter other accounts' roles, and
-  a public bucket for the template. CloudFormation, not Bicep, because it is AWS. Not deployed.
+- **CloudOpt's own account** is described in `infra/aws/cloudopt-platform.yaml`: one role that can only enter other accounts' roles.
+  CloudFormation, not Bicep, because it is AWS. Not deployed.
+- **Open: where the public template lives.** CloudFormation links need an S3 address the customer can read, so a public bucket with only
+  this file. The security scan in CI rejects public buckets; a narrow exception for it is Rifat's decision. Without it the page offers
+  the filled-in file to upload by hand.
 **Consequences:** connecting both a management account and one of its member accounts still counts the member's costs twice; to be solved
 before the pilot. The templates have not been deployed to a real account yet. The hosted worker's way into the platform role (Azure managed
 identity) comes with launch step 3.

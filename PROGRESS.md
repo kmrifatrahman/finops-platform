@@ -125,7 +125,8 @@ ambiguous link since the dashboard was added.
 - **Launch plan** (`docs/launch-plan.md`), step 1 (customers connect their own AWS account, ADR-024): code done and tested 2026-12-31:
   "Open AWS" link, template with automatic cost export, connection check, one connection per account. The check also passed
   read-only on the real account (login mode). **Waiting for Rifat:** a new, empty AWS account for CloudOpt and a second one to play the
-  customer. Then, each with Rifat's yes: deploy `infra/aws/cloudopt-platform.yaml`, upload the template, connect the test account.
+  customer. Then, each with Rifat's yes: deploy `infra/aws/cloudopt-platform.yaml`, publish the template (needs a decision on a public bucket,
+  ADR-024), connect the test account.
 - Before the pilot: detect a member account whose costs already come in through its management account.
 - Phase 2 Step 3, continued: GCP reader, connection check, tags from Cost and Usage Reports, emulator tests.
 
