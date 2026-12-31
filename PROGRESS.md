@@ -127,6 +127,8 @@ ambiguous link since the dashboard was added.
   read-only on the real account (login mode). **Waiting for Rifat:** a new, empty AWS account for CloudOpt and a second one to play the
   customer. Then, each with Rifat's yes: deploy `infra/aws/cloudopt-platform.yaml` and
   `infra/aws/public-template-bucket.yaml`, upload the template, connect the test account.
+- 2026-12-31, reported by Rifat and fixed: recommendations did not say which resources and account they were about. The list now names the
+  resources, account, account number and region; the details add type, ID, ARN and the server a disk or backup belongs to.
 - Before the pilot: detect a member account whose costs already come in through its management account.
 - Phase 2 Step 3, continued: GCP reader, connection check, tags from Cost and Usage Reports, emulator tests.
 

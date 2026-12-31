@@ -284,6 +284,9 @@ widens the scope from cost-related security to security in general.
   connection's health, which is about billing data.
 **Consequences:** Azure and Google Cloud need their own inventory readers and rules. AI-written reviews (Phase 6) build on these findings.
 
+**Addition (2026-12-31):** every scan stores what each resource is: type, ARN, name and what it belongs to (the server of an unnamed disk or
+backup, from attachments and backup names). `identity.ts` does this once for all rules. Results from older scans show it after the next scan.
+
 ## ADR-024 — Customers connect their own AWS account (Accepted, 2026-12-31)
 **Context:** launch plan step 1. The old template always made a bucket, left the cost export to the customer, and nothing told them
 whether the setup worked.
