@@ -1,6 +1,7 @@
 # Launch plan: from demo to a SaaS people can register for
 
-Status: **proposal, waiting for Rifat's decisions** (2026-12-31). Nothing here is built or bought yet.
+Status: plan of 2026-12-31. Decision 1 is made (a new, empty AWS account, which Rifat opens). The code of step 1 is built and tested;
+its real-account test waits for the two AWS accounts. Nothing is bought or created.
 
 Goal: a stranger can register, connect their own AWS account without our help, see costs and recommendations, invite colleagues and
 pay. Launch covers **AWS only**; Azure and Google Cloud follow.

@@ -53,6 +53,8 @@ The customer never gives CloudOpt a password, key or secret. There is no field f
 | Azure | Admin consent to CloudOpt's multi-tenant Entra app + 4 reader roles | Token for the customer's directory; the app proves itself with workload identity federation (no client secret) |
 | GCP | Reader roles for CloudOpt's service account | Workload Identity Federation → acts as that service account (no key file) |
 
+- **How a customer connects AWS (ADR-024):** the "Open AWS" button opens CloudFormation with our template filled in; it creates the role
+  and a daily cost export. The worker then checks access, bills and settings, shows what is missing, and starts the first scan and sync.
 - The **external ID** is random per connection, so another customer cannot point CloudOpt at someone else's AWS role.
 - The customer revokes access by deleting the role, app consent or binding on their side.
 - Status in development: CloudOpt's own identities do not exist yet (templates show placeholders and a warning); the sign-in

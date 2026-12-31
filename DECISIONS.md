@@ -283,3 +283,26 @@ widens the scope from cost-related security to security in general.
 - **When:** once a day per AWS connection that has synced, and on **Scan now** (Owner/Admin). A failed scan does not change the
   connection's health, which is about billing data.
 **Consequences:** Azure and Google Cloud need their own inventory readers and rules. AI-written reviews (Phase 6) build on these findings.
+
+## ADR-024 — Customers connect their own AWS account (Accepted, 2026-12-31)
+**Context:** launch plan step 1. The old template always made a bucket, left the cost export to the customer, and nothing told them
+whether the setup worked.
+**Decision:**
+- **One public template with parameters** (`awsTemplate`). It holds nothing about a customer; the "Open AWS" link (CloudFormation quick
+  create) passes the values. The role it trusts is fixed in the file, so a link cannot make a customer trust someone else. The button
+  appears once `AWS_PLATFORM_ROLE_ARN` and `AWS_TEMPLATE_URL` are set; until then the page offers the filled-in file.
+- **The template creates the FOCUS 1.0 export** (`AWS::BCMDataExports::Export`, us-east-1) with exactly the columns the loader reads; a
+  test keeps the two lists equal. Customers with an export of their own get only the role.
+- **Bucket names are made up by CloudOpt**, with a random ending: the bucket stays when a stack is deleted, so a fixed name would block
+  connecting again. CloudOpt sees only file names inside the export folder.
+- **Connection check** in the worker (own queue; the API has no way into customer clouds): access, bills, settings, with the exact
+  missing permissions. One row per connection (`connection_checks`); the audit log keeps who asked. While a connection waits for its
+  setup, CloudOpt looks every five minutes for a week. The first check that works starts the first scan and sync.
+- **Waiting is not failing:** scheduled syncs skip AWS connections that never worked, and a new export may take 48 hours before its
+  absence counts as a problem.
+- **One connection per cloud account and organisation** (unique index), or its costs would count twice.
+- **CloudOpt's own account** is described in `infra/aws/cloudopt-platform.yaml`: one role that can only enter other accounts' roles, and
+  a public bucket for the template. CloudFormation, not Bicep, because it is AWS. Not deployed.
+**Consequences:** connecting both a management account and one of its member accounts still counts the member's costs twice; to be solved
+before the pilot. The templates have not been deployed to a real account yet. The hosted worker's way into the platform role (Azure managed
+identity) comes with launch step 3.
