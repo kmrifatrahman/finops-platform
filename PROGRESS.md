@@ -122,6 +122,7 @@ ambiguous link since the dashboard was added.
 ### Step 4: real-cloud check against sandbox accounts (only with Rifat's yes per action)
 
 ## Next up
+- **Launch plan** proposed in `docs/launch-plan.md`; decisions 1 and 2 there (AWS accounts) are needed before its step 1.
 - Phase 2 Step 3, continued: GCP reader, connection check, tags from Cost and Usage Reports, emulator tests.
 
 ## Open decisions
