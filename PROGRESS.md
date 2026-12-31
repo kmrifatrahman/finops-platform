@@ -110,7 +110,11 @@ Format, lint, boundaries, typecheck, build, 282 unit and 62 integration tests gr
 - [x] `GET /recommendations`, `GET /recommendations/:id`, `POST /recommendations/scan`, `POST /recommendations/:id/status`; RLS, audit log
 - [x] Recommendations page and detail page: pillars, evidence, steps, command to copy, accept / snooze / dismiss / done
 - [x] Customer template: extra read-only policy (customers who set up earlier must update their stack)
-- [ ] Run on the real AWS account and compare with AWS directly (waits for Rifat's `aws login`)
+- [x] Run on the real AWS account, read-only (2026-12-31): 1,468 resources, 17 regions, 28 findings, nothing unreadable. Root key, open and unused
+  firewall rules, unencrypted disks, orphaned snapshots, GuardDuty, unused reservations and AWS's own suggestion match figures read from AWS separately
+- [ ] The other findings (sign-in, access keys, backups, alarms, logs, buckets, images) still need a separate check against AWS
+- [ ] Improvements noticed in that run, for Rifat to decide: priority should rise as a reservation's end gets close; small unused reservations are
+  rated high and share one title; a scan shows its start time as its finish time; images made by a backup policy should point to its retention
 **Verified 2026-12-31 with the sample account:** format, lint, boundaries, typecheck, build; 373 unit, 71 integration and 7 Playwright tests. The
 browser tests found two problems, both fixed: the detail page crashed in the production build, and an older test clicked an
 ambiguous link since the dashboard was added.
