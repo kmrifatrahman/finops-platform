@@ -69,13 +69,15 @@ companies running workloads on one or more public clouds, plus consultancies man
 - **Architecture optimisation**: e.g. move to serverless/containers, spot/preemptible for suitable workloads, region consolidation, scheduling non-prod shutdowns.
 - Each recommendation includes: estimated monthly saving, effort, risk, confidence, evidence (the data it is based on),
   step-by-step implementation guidance, and optional IaC/CLI snippet. Status workflow: open → accepted / dismissed / snoozed → implemented → savings verified.
+- **Well-Architected scan** (Rifat, 2026-12-31): fixed rules covering all six pillars (cost, security, reliability, performance,
+  operations, sustainability), from a read-only scan of settings and usage metrics, never of file or database contents. AWS first (ADR-023).
 - Recommendations are **reproducible**: same inputs give the same output; every rule is unit tested.
 
 ### 2.7 AI layer
 - Plain-language explanations of each recommendation and of cost changes ("why did spend go up 18% this week?").
 - **Natural-language cost questions** translated into safe, read-only, tenant-scoped queries; answers cite the data and show the query used.
 - **Anomaly detection** on spend (per service/account/tag), with root-cause hints.
-- **AI architecture review**: suggests setup improvements (cost, reliability, security posture where cost-related) from inventory and usage.
+- **AI architecture review**: suggests setup improvements across the six Well-Architected pillars from inventory and usage.
 - Provider-agnostic LLM integration behind one interface (model and provider set by config).
 - Guardrails: tenant data never mixed, no secrets or credentials sent to the model, prompt-injection defences on any
   user/cloud-supplied text, AI output never executes actions on its own, every AI answer is grounded in retrieved data.

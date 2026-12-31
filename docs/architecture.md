@@ -86,14 +86,26 @@ European Central Bank exchange rates are loaded daily; costs keep their original
 and are converted when queried.
 
 ClickHouse users: the API reads as `finops_reader`, which only ever sees the organisation named on each query (a query without one
-fails); the worker writes as `finops_ingest`. In Postgres the worker uses its own `finops_worker` role, limited to connections
-and sync runs.
+fails); the worker writes as `finops_ingest`. In Postgres the worker uses its own `finops_worker` role, limited to connections,
+sync and scan runs, and recommendations.
 
-## 5. Where data lives
+## 5. Scanning for improvements (ADR-023)
+
+1. Once a day, and when an Owner or Admin clicks **Scan now**, the worker reads the settings of an AWS account in every region, plus
+   14 days of usage metrics. It never opens files, databases, logs or secrets.
+2. Fixed rules (`packages/recommendations`) check the six Well-Architected pillars: cost, security, reliability, performance,
+   operations and sustainability. AWS's own saving suggestions are included. The same account and bill always give the same result.
+3. Each finding is stored with its evidence, steps and, where possible, a command to copy. Savings are taken from the real bill.
+4. The **Recommendations** page shows them. People accept, snooze, dismiss or mark them as done; the next scan confirms a fix or
+   reopens it. Anything the scan could not read is listed, and is never reported as fixed.
+
+CloudOpt cannot carry out a recommendation: its AWS clients refuse anything but reads, so the customer runs the steps.
+
+## 6. Where data lives
 
 | Store | Holds | Why |
 |---|---|---|
-| **Postgres** | App data: organisations, users, roles, cloud connections, sync runs, audit log; later budgets and recommendation status | Many small, safe reads and writes, with row-level security |
+| **Postgres** | App data: organisations, users, roles, cloud connections, sync and scan runs, recommendations, audit log; later budgets | Many small, safe reads and writes, with row-level security |
 | **ClickHouse** | Cost data: billing line items (FOCUS format), daily rollups, exchange rates; later usage metrics | Totals over millions or billions of rows in well under a second (cost explorer budget: < 800 ms for 13 months) |
 | **Redis** | Web sessions, login flows, dashboard cache, rate limits, BullMQ job queues | Fast and short-lived |
 | **Local disk (`.data/raw`) → Azure Blob** | Raw billing files as downloaded, for reprocessing | Restated bills can be reloaded without asking the cloud again |

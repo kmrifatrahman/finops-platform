@@ -256,3 +256,30 @@ Usage Report (CUR) but no FOCUS export and no CloudOpt role, and creating either
   before, without its newest day. Currencies are shown separately, never added up.
 **Consequences:** the first customers with a CUR need no new export. `GET /costs/summary` still reads all rows of the rollup, so
 the several-second reload window of ADR-020 applies until the Phase 3 queries read only the current load.
+
+## ADR-023 — Well-Architected scan of AWS accounts with fixed rules (Accepted, 2026-12-31)
+**Context:** Rifat asked for the app to scan for cost savings and to improve architecture and security along the AWS Well-Architected
+Framework, and chose the full version: every region, all six pillars, a Recommendations page. This brings part of Phase 5 forward and
+widens the scope from cost-related security to security in general.
+**Decision:**
+- **CloudOpt recommends, people act.** The app has no way to change an account: the AWS clients refuse every operation that is not on
+  a list of reads (ADR-022), and commands on the page are text to copy.
+- **Three separate parts:** `connectors` reads an inventory, `packages/recommendations` (new; pure functions, no I/O) applies 43 rules, the
+  worker stores the result. Same inventory and bill give the same findings. No AI is involved.
+- **What is read:** settings of servers, disks, snapshots, images, addresses, gateways, load balancers, security groups, databases,
+  functions, log groups, buckets, users, trails and budgets; 14 days of CPU and similar metrics; and AWS's own suggestions from Cost
+  Optimization Hub. Never file, database, log or secret contents. The customer template gets one more read-only policy for this, so
+  **customers who set up earlier must update their stack**; until then the scan reports what it could not read. CloudWatch charges the
+  customer a small amount for reading metrics (about $0.01 per 1,000 metrics requested).
+- **New dependencies:** 13 more `@aws-sdk/client-*` packages at the already used version 3.1190.0, in `connectors` only.
+- **Savings come from the bill**, not a price list: what the resource cost in the last 30 complete days. Server hours covered by a
+  reservation or savings plan are not counted as a saving, because the commitment is paid either way. A resource with several
+  suggestions counts once in the total, with its largest saving. Snapshot savings are upper limits, and say so.
+- **Nothing is claimed that was not checked:** a region or area that could not be read is shown on the page, and rules that needed it
+  never mark earlier findings as fixed.
+- **Statuses:** open, accepted, snoozed, dismissed, done, fixed. Only a scan sets "fixed". "Done" but still found, a snooze that ends, or
+  a new affected resource on a dismissed or snoozed item reopens it. People may change only the status (database column grant), and
+  Viewers nothing.
+- **When:** once a day per AWS connection that has synced, and on **Scan now** (Owner/Admin). A failed scan does not change the
+  connection's health, which is about billing data.
+**Consequences:** Azure and Google Cloud need their own inventory readers and rules. AI-written reviews (Phase 6) build on these findings.

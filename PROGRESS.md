@@ -10,7 +10,7 @@ Current phase: **2 — Cloud connections & ingestion**
 | 2 | Cloud connections & ingestion (FOCUS) | 🟡 In progress (dev mode, ADR-017) |
 | 3 | Cost analytics & allocation | 🟡 Dashboard only (brought forward for the demo) |
 | 4 | Inventory & utilisation | ⚪ Not started |
-| 5 | Recommendation engine | ⚪ Not started |
+| 5 | Recommendation engine | 🟡 AWS scan and rules brought forward (ADR-023) |
 | 6 | AI layer | ⚪ Not started |
 | 7 | Budgets, alerts & workflows | ⚪ Not started |
 | 8 | SaaS hardening & go-live | ⚪ Not started |
@@ -103,6 +103,18 @@ and Redis outages, worker killed mid-sync, deletes) found and fixed:
 source files to the last decimal, in the line items and in the rollup. Found and fixed on the way: discount lines listed as separate
 services, charges dated outside their month distorting the comparison, deleted connections' costs staying on the dashboard for minutes.
 Format, lint, boundaries, typecheck, build, 282 unit and 62 integration tests green. The extended Playwright tests (sample mode) run in CI only.
+### Brought forward from Phases 4 and 5: Well-Architected scan of AWS (ADR-023)
+- [x] Read-only inventory of every region and the account (settings, 14 days of metrics, Cost Optimization Hub); sample account for dev and CI
+- [x] `packages/recommendations`: 43 rules over the six pillars, savings from the real bill, each resource counted once
+- [x] Worker: daily scan and Scan now, status rules (fixed only when everything needed was read), recovery of lost and stuck scans
+- [x] `GET /recommendations`, `GET /recommendations/:id`, `POST /recommendations/scan`, `POST /recommendations/:id/status`; RLS, audit log
+- [x] Recommendations page and detail page: pillars, evidence, steps, command to copy, accept / snooze / dismiss / done
+- [x] Customer template: extra read-only policy (customers who set up earlier must update their stack)
+- [ ] Run on the real AWS account and compare with AWS directly (waits for Rifat's `aws login`)
+**Verified 2026-12-31 with the sample account:** format, lint, boundaries, typecheck, build; 373 unit, 71 integration and 7 Playwright tests. The
+browser tests found two problems, both fixed: the detail page crashed in the production build, and an older test clicked an
+ambiguous link since the dashboard was added.
+- [ ] Azure and Google Cloud scans; Kubernetes node pools; commitment purchase suggestions beyond AWS's own
 ### Step 4: real-cloud check against sandbox accounts (only with Rifat's yes per action)
 
 ## Next up
@@ -137,6 +149,7 @@ Format, lint, boundaries, typecheck, build, 282 unit and 62 integration tests gr
 - Self sign-up is off in local Keycloak (`registrationAllowed: false`); only the seeded users can sign in.
 
 ## Session log
+- 2026-12-31: Well-Architected scan of AWS accounts with 43 rules, and the Recommendations page. ADR-023.
 - 2026-12-31: The app works end to end with a real AWS account, read-only: cloud mode, Cost and Usage Report reader, dashboard with real figures. ADR-022.
 - 2026-12-27: Phase 2 Step 3: Azure Cost Management export reader built with mocked tests (no real cloud). ADR-021 extended.
 - 2026-12-18: Pushed 21 commits (Rifat's OK). New rule from Rifat: push to GitHub and update the docs (repo + Obsidian) after every piece of work (CLAUDE.md §8).
